@@ -6,6 +6,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -15,7 +16,7 @@ import app as app_module
 from csv_to_excel import LOOKUP_REQUIRED_HEADERS
 from reports.ide.list_format import REQUIRED as IDE_LIST_REQUIRED_HEADERS
 from pipeline_stage_runner import StageProcessResult
-from report_web import report_1, report_2, report_3, report_4
+from report_web import pipeline, report_1, report_2, report_3, report_4
 
 
 def workbook_upload(filename, sheets):
@@ -415,7 +416,7 @@ class ReportJobPathTests(unittest.TestCase):
             client = TestClient(app_module.app)
             with (
                 patch.object(app_module, "API_WORK_DIR", api_work_dir),
-                patch.object(app_module.PIPELINE_EXECUTOR, "submit") as submit,
+                patch.object(pipeline.PIPELINE_EXECUTOR, "submit") as submit,
             ):
                 response = client.post(
                     "/convert/pipeline/upload/jobs",
@@ -445,8 +446,8 @@ class ReportJobPathTests(unittest.TestCase):
             self.assertEqual(output_dir.name, "pipeline-output")
             self.assertEqual(zip_path.parent, input_root.parent)
             self.assertEqual(zip_path.parent.name, client_job_id)
-            with app_module.PIPELINE_JOBS_LOCK:
-                app_module.PIPELINE_JOBS.pop(client_job_id, None)
+            with pipeline.PIPELINE_JOBS_LOCK:
+                pipeline.PIPELINE_JOBS.pop(client_job_id, None)
 
     def test_report_2_uploads_preserve_pivot_options_and_download_contract(self) -> None:
         for queued in (True, False):
@@ -568,14 +569,66 @@ class ReportJobPathTests(unittest.TestCase):
                     if queued:
                         self.assertEqual(report_3.REPORT_3_JOBS.pop(job_id)["status"], "failed")
 
+    def test_pipeline_stage_order_defaults_and_zip_download(self) -> None:
+        for queued in (True, False):
+            stages = []
+            inputs = []
+
+            def record(name, tracking, output, refresh=None):
+                stages.append((name, refresh))
+                inputs.append(tracking)
+                output.write_bytes(name.encode())
+                return StageProcessResult("", "", 1.0)
+
+            job_id = uuid.uuid4().hex
+            with (
+                self.subTest(queued=queued),
+                TemporaryDirectory() as temp_dir,
+                TestClient(app_module.app) as client,
+                patch.object(app_module, "API_WORK_DIR", Path(temp_dir)),
+                patch.object(app_module, "_excel_process_lock", side_effect=lambda _: nullcontext()),
+                patch.object(pipeline.PIPELINE_EXECUTOR, "submit",
+                             side_effect=lambda run, *args: run(*args)),
+                patch.object(pipeline, "run_daily_stage", side_effect=lambda raw, ref, out, refresh, **kw:
+                             record("Daily", raw, out, refresh)),
+                patch.object(pipeline, "run_ongoing_stage", side_effect=lambda daily, log, ref, out, refresh, **kw:
+                             record("Ongoing", daily, out, refresh)),
+                patch.object(pipeline, "run_iphone_stage", side_effect=lambda daily, ref, out, timeout:
+                             record("iPhone", daily, out)),
+            ):
+                self.addCleanup(pipeline.PIPELINE_JOBS.pop, job_id, None)
+                fields = {"job_id": job_id} if queued else {}
+                route = "/convert/pipeline/upload" + ("/jobs" if queued else "")
+                response = client.post(route, files=pipeline_uploads(), data=fields)
+                self.assertEqual(response.status_code, 200, response.text)
+                result = response.json()
+                if queued:
+                    self.assertEqual(result["status"], "queued")
+                    result = client.get(result["status_url"]).json()
+                    self.assertEqual(result["status"], "succeeded")
+                self.assertEqual(stages, [("Daily", True), ("Ongoing", False), ("iPhone", None)])
+                self.assertEqual(inputs[1], inputs[2])
+                self.assertEqual(inputs[1].name, result["output_files"][0])
+                download = client.get(result["download_url"])
+                self.assertEqual(download.status_code, 200)
+                with ZipFile(BytesIO(download.content)) as archive:
+                    self.assertEqual(archive.namelist(), result["output_files"])
+                    self.assertEqual([archive.read(name) for name in archive.namelist()],
+                                     [b"Daily", b"Ongoing", b"iPhone"])
+                self.assertEqual(client.get(result["download_url"]).status_code, 404)
+                if queued:
+                    status = client.get(f"/jobs/pipeline/{job_id}").json()
+                    self.assertTrue(status["downloaded"])
+                    self.assertNotIn("download_url", status)
+
     def test_pipeline_rejects_bad_csv_before_any_stage(self) -> None:
         for queued in (True, False):
             with (
                 self.subTest(queued=queued),
                 TemporaryDirectory() as temp_dir,
                 patch.object(app_module, "API_WORK_DIR", Path(temp_dir)),
-                patch.object(app_module.PIPELINE_EXECUTOR, "submit") as submit,
-                patch.object(app_module, "_run_pipeline_conversion") as run,
+                patch.object(pipeline.PIPELINE_EXECUTOR, "submit") as submit,
+                patch.object(pipeline, "run_daily_stage") as run,
             ):
                 files = pipeline_uploads()
                 files["log_update_status"] = ("wrong.csv", b"Quo,Status\nQ1,new\n", "text/csv")
@@ -589,7 +642,7 @@ class ReportJobPathTests(unittest.TestCase):
                 submit.assert_not_called()
                 run.assert_not_called()
                 if queued:
-                    self.assertEqual(app_module.PIPELINE_JOBS.pop(job_id)["status"], "failed")
+                    self.assertEqual(pipeline.PIPELINE_JOBS.pop(job_id)["status"], "failed")
 
 
 if __name__ == "__main__":

@@ -13,9 +13,9 @@
 
 - `app.py` is the FastAPI entry point (`app:app`). It registers routes and
   owns shared runtime configuration, Excel locking, and output downloads.
-- `report_web/` holds the Report 1 through 4 routes, job handling, and shared
-  upload helpers. Reports 1 through 3 submit the same Excel stages as the
-  Daily Pipeline. Report 1 also owns the legacy `/convert/path` API.
+- `report_web/` holds the Report 1 through 4 and Pipeline routes, job handling,
+  and shared upload helpers. Reports 1 through 3 submit the same Excel stages
+  as the Daily Pipeline. Report 1 also owns the legacy `/convert/path` API.
 - `pipeline_stage_runner.py` runs the daily, ongoing, iPhone, and IDE generator
   stages in isolated processes. `daily_input_validation.py` validates Report 3
   and Pipeline uploads before Excel starts.
