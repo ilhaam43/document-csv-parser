@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import time
 import uuid
 from collections.abc import Callable
@@ -18,8 +17,8 @@ from send_report_1_email import (
     TABLE_CAPTURE_SCALE,
     discover_pivot_ranges,
     excel_range_to_png,
-    send_report_email,
 )
+from send_report_1_email import INLINE_IMAGE_IDS as REPORT_1_IMAGE_IDS
 from send_report_2_email import REPORT_2_IMAGE_IDS, report_2_ranges
 from send_report_3_email import report_3_target_complete_range
 from send_report_4_email import REPORT_4_IMAGE_IDS, report_4_ranges
@@ -35,6 +34,44 @@ EMAIL_WORK_DIRS = {
     3: Path("output-iphone/email"),
     4: Path("output-ide/email"),
 }
+
+
+REPORT_3_IMAGE_IDS = ("report-3-pivot",)
+
+
+def _capture_report(app_root: Path, report_number: int, workbook_path: Path) -> dict[str, object]:
+    started = time.perf_counter()
+    if report_number == 3:
+        ranges = [(report_3_target_complete_range(workbook_path), REPORT_3_IMAGE_IDS[0])]
+    else:
+        find_ranges = {1: discover_pivot_ranges, 2: report_2_ranges, 4: report_4_ranges}
+        ranges = find_ranges[report_number](workbook_path)
+
+    targets = report_screenshot_targets(app_root, report_number, len(ranges))
+    filenames = []
+    captured_ranges = []
+    public_urls = []
+    for (cell_range, content_id), (path, url) in zip(ranges, targets):
+        is_legend = "legend" in content_id
+        excel_range_to_png(
+            workbook_path,
+            path,
+            "PIVOT",
+            cell_range,
+            scale=LEGEND_CAPTURE_SCALE if is_legend else TABLE_CAPTURE_SCALE,
+            trim_whitespace=is_legend,
+        )
+        filenames.append(path.name)
+        captured_ranges.append(cell_range)
+        public_urls.append(url)
+
+    if report_number == 3:
+        result: dict[str, object] = {"image_filename": filenames[0], "range": captured_ranges[0]}
+    else:
+        result = {"image_filenames": filenames, "ranges": captured_ranges}
+    result["public_images"] = public_urls
+    result["elapsed_seconds"] = round(time.perf_counter() - started, 3)
+    return result
 
 
 def create_router(*, app_root: Path, frontend_page: Callable[[str], FileResponse]) -> APIRouter:
@@ -58,208 +95,45 @@ def create_router(*, app_root: Path, frontend_page: Callable[[str], FileResponse
         )
         return result
 
-    def _run_email_report(
-        workbook_path: Path,
-        image_dir: Path,
+    async def _prepare_uploaded_report(
+        report_number: int,
+        workbook: UploadFile,
         recipient: str,
         subject: str,
         message: str,
-        dry_run: bool,
+        content_ids: tuple[str, ...],
+        missing_ids_detail: str,
     ) -> dict[str, object]:
-        started = time.perf_counter()
-        ranges = discover_pivot_ranges(workbook_path)
-        targets = report_screenshot_targets(app_root, 1, len(ranges))
-        images = []
-        for (cell_range, content_id), (public_path, public_url) in zip(ranges, targets):
-            excel_range_to_png(
-                workbook_path,
-                public_path,
-                "PIVOT",
-                cell_range,
-                scale=LEGEND_CAPTURE_SCALE if "legend" in content_id else TABLE_CAPTURE_SCALE,
-                trim_whitespace="legend" in content_id,
-            )
-            images.append((public_path, content_id, cell_range, public_url))
-        result: dict[str, object] = {
-            "image_filenames": [image_path.name for image_path, _, _, _ in images],
-            "ranges": [cell_range for _, _, cell_range, _ in images],
-            "public_images": [public_url for _, _, _, public_url in images],
-            "elapsed_seconds": round(time.perf_counter() - started, 3),
-        }
-        if dry_run:
-            result["status"] = "preview_created"
-            result["message"] = "Screenshots published. SMTP was skipped because dry_run=true."
-            return result
+        if not workbook.filename or not workbook.filename.lower().endswith((".xlsx", ".xlsm")):
+            raise HTTPException(status_code=400, detail="workbook must be an .xlsx or .xlsm file.")
+        if not recipient.strip():
+            raise HTTPException(status_code=400, detail="recipient is required.")
+        if any(f"cid:{content_id}" not in message for content_id in content_ids):
+            raise HTTPException(status_code=400, detail=missing_ids_detail)
 
-        public_message = replace_inline_image_sources(
-            message,
-            [content_id for _, content_id, _, _ in images],
-            [public_url for _, _, _, public_url in images],
-        )
-        smtp_endpoint = os.getenv(
-            "SMTP_API_URL",
-            "http://10.34.144.197/secm-portal/smtp/api_send_email",
-        )
-        send_report_email(
-            smtp_endpoint,
-            recipient,
-            subject,
-            public_message,
-            workbook_path,
-            timeout=60,
-            image_paths=[path for path, _, _, _ in images],
-        )
-        result["status"] = "sent"
-        result["message"] = "Screenshots published and sent through the SMTP API."
-        result["elapsed_seconds"] = round(time.perf_counter() - started, 3)
-        return result
-
-    def _run_email_report_2(
-        workbook_path: Path,
-        image_path: Path,
-        recipient: str,
-        subject: str,
-        message: str,
-        dry_run: bool,
-    ) -> dict[str, object]:
-        started = time.perf_counter()
-        images = []
-        ranges = report_2_ranges(workbook_path)
-        targets = report_screenshot_targets(app_root, 2, len(ranges))
-        for (cell_range, content_id), (output_path, public_url) in zip(ranges, targets):
-            excel_range_to_png(
-                workbook_path,
-                output_path,
-                "PIVOT",
-                cell_range,
-                scale=LEGEND_CAPTURE_SCALE if "legend" in content_id else TABLE_CAPTURE_SCALE,
-                trim_whitespace="legend" in content_id,
+        job_dir = (app_root / EMAIL_WORK_DIRS[report_number] / uuid.uuid4().hex).resolve()
+        job_dir.mkdir(parents=True, exist_ok=True)
+        workbook_path = job_dir / Path(workbook.filename).name
+        try:
+            await save_upload_file(workbook, workbook_path)
+            # The web endpoints only prepare email; the retained dry_run field
+            # does not grant permission for SMTP delivery.
+            result = await run_in_threadpool(
+                _capture_report, app_root, report_number, workbook_path
             )
-            images.append((output_path, content_id, cell_range, public_url))
-        result: dict[str, object] = {
-            "image_filenames": [path.name for path, _, _, _ in images],
-            "ranges": [cell_range for _, _, cell_range, _ in images],
-            "public_images": [url for _, _, _, url in images],
-            "elapsed_seconds": round(time.perf_counter() - started, 3),
-        }
-        if dry_run:
-            result.update(
-                status="preview_created",
-                message="Report 2 screenshots published. SMTP was skipped because dry_run=true.",
+            if report_number == 1:
+                result["image_dir"] = str(job_dir / "images")
+            else:
+                result["image_path"] = str(
+                    job_dir / f"{workbook_path.stem} - report-{report_number}-pivot.png"
+                )
+            return _prepared_email_result(
+                result, message, content_ids, recipient.strip(), subject.strip()
             )
-            return result
-        public_message = replace_inline_image_sources(
-            message,
-            [content_id for _, content_id, _, _ in images],
-            [url for _, _, _, url in images],
-        )
-        send_report_email(
-            os.getenv("SMTP_API_URL", "http://10.34.144.197/secm-portal/smtp/api_send_email"),
-            recipient,
-            subject,
-            public_message,
-            workbook_path,
-            timeout=60,
-            image_paths=[path for path, _, _, _ in images],
-        )
-        result.update(
-            status="sent", message="Report 2 screenshots published and sent through the SMTP API."
-        )
-        return result
-
-    def _run_email_report_3(
-        workbook_path: Path,
-        image_path: Path,
-        recipient: str,
-        subject: str,
-        message: str,
-        dry_run: bool,
-    ) -> dict[str, object]:
-        started = time.perf_counter()
-        cell_range = report_3_target_complete_range(workbook_path)
-        public_path, public_url = report_screenshot_targets(app_root, 3, 1)[0]
-        excel_range_to_png(
-            workbook_path, public_path, "PIVOT", cell_range, scale=TABLE_CAPTURE_SCALE
-        )
-        result: dict[str, object] = {
-            "image_filename": public_path.name,
-            "range": cell_range,
-            "public_images": [public_url],
-            "elapsed_seconds": round(time.perf_counter() - started, 3),
-        }
-        if dry_run:
-            result.update(
-                status="preview_created",
-                message="Report 3 screenshot published. SMTP was skipped because dry_run=true.",
-            )
-            return result
-        public_message = replace_inline_image_sources(message, ["report-3-pivot"], [public_url])
-        send_report_email(
-            os.getenv("SMTP_API_URL", "http://10.34.144.197/secm-portal/smtp/api_send_email"),
-            recipient,
-            subject,
-            public_message,
-            workbook_path,
-            timeout=60,
-            image_paths=[public_path],
-        )
-        result.update(
-            status="sent", message="Report 3 screenshot published and sent through the SMTP API."
-        )
-        return result
-
-    def _run_email_report_4(
-        workbook_path: Path,
-        image_path: Path,
-        recipient: str,
-        subject: str,
-        message: str,
-        dry_run: bool,
-    ) -> dict[str, object]:
-        started = time.perf_counter()
-        images = []
-        ranges = report_4_ranges(workbook_path)
-        targets = report_screenshot_targets(app_root, 4, len(ranges))
-        for (cell_range, content_id), (output_path, public_url) in zip(ranges, targets):
-            excel_range_to_png(
-                workbook_path,
-                output_path,
-                "PIVOT",
-                cell_range,
-                scale=LEGEND_CAPTURE_SCALE if "legend" in content_id else TABLE_CAPTURE_SCALE,
-                trim_whitespace="legend" in content_id,
-            )
-            images.append((output_path, content_id, cell_range, public_url))
-        result: dict[str, object] = {
-            "image_filenames": [path.name for path, _, _, _ in images],
-            "ranges": [cell_range for _, _, cell_range, _ in images],
-            "public_images": [url for _, _, _, url in images],
-            "elapsed_seconds": round(time.perf_counter() - started, 3),
-        }
-        if dry_run:
-            result.update(
-                status="preview_created",
-                message="Report 4 screenshots published. SMTP was skipped because dry_run=true.",
-            )
-            return result
-        public_message = replace_inline_image_sources(
-            message,
-            [content_id for _, content_id, _, _ in images],
-            [url for _, _, _, url in images],
-        )
-        send_report_email(
-            os.getenv("SMTP_API_URL", "http://10.34.144.197/secm-portal/smtp/api_send_email"),
-            recipient,
-            subject,
-            public_message,
-            workbook_path,
-            timeout=60,
-            image_paths=[path for path, _, _, _ in images],
-        )
-        result.update(
-            status="sent", message="Report 4 screenshots published and sent through the SMTP API."
-        )
-        return result
+        except Exception as exc:
+            label = "Email report" if report_number == 1 else f"Report {report_number} email"
+            logger.exception("%s failed for %s", label, workbook_path)
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @router.get("/email-report-1")
     def email_report_page() -> FileResponse:
@@ -297,44 +171,15 @@ def create_router(*, app_root: Path, frontend_page: Callable[[str], FileResponse
         ),
         dry_run: bool = Form(default=True),
     ) -> dict[str, object]:
-        if not workbook.filename or not workbook.filename.lower().endswith((".xlsx", ".xlsm")):
-            raise HTTPException(status_code=400, detail="workbook must be an .xlsx or .xlsm file.")
-        if not recipient.strip():
-            raise HTTPException(status_code=400, detail="recipient is required.")
-        required_content_ids = (
-            "target-complete-table",
-            "target-complete-legend",
-            "target-after-table",
-            "target-after-legend",
+        return await _prepare_uploaded_report(
+            1,
+            workbook,
+            recipient,
+            subject,
+            message,
+            REPORT_1_IMAGE_IDS,
+            "message must contain all four target image Content-IDs for inline Outlook rendering.",
         )
-        if any(f"cid:{content_id}" not in message for content_id in required_content_ids):
-            raise HTTPException(
-                status_code=400,
-                detail="message must contain all four target image Content-IDs for inline Outlook rendering.",
-            )
-
-        job_dir = (app_root / EMAIL_WORK_DIRS[1] / uuid.uuid4().hex).resolve()
-        job_dir.mkdir(parents=True, exist_ok=True)
-        workbook_path = job_dir / Path(workbook.filename).name
-        image_dir = job_dir / "images"
-        try:
-            await save_upload_file(workbook, workbook_path)
-            result = await run_in_threadpool(
-                _run_email_report,
-                workbook_path,
-                image_dir,
-                recipient.strip(),
-                subject.strip(),
-                message,
-                True,
-            )
-            result["image_dir"] = str(image_dir)
-            return _prepared_email_result(
-                result, message, required_content_ids, recipient.strip(), subject.strip()
-            )
-        except Exception as exc:
-            logger.exception("Email report failed for %s", workbook_path)
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @router.post("/email-report-2/send")
     async def send_email_report_2(
@@ -346,38 +191,15 @@ def create_router(*, app_root: Path, frontend_page: Callable[[str], FileResponse
         ),
         dry_run: bool = Form(default=True),
     ) -> dict[str, object]:
-        if not workbook.filename or not workbook.filename.lower().endswith((".xlsx", ".xlsm")):
-            raise HTTPException(status_code=400, detail="workbook must be an .xlsx or .xlsm file.")
-        if not recipient.strip():
-            raise HTTPException(status_code=400, detail="recipient is required.")
-        if any(f"cid:{content_id}" not in message for content_id in REPORT_2_IMAGE_IDS):
-            raise HTTPException(
-                status_code=400,
-                detail="message must contain all five Report 2 image Content-IDs for inline Outlook rendering.",
-            )
-
-        job_dir = (app_root / EMAIL_WORK_DIRS[2] / uuid.uuid4().hex).resolve()
-        job_dir.mkdir(parents=True, exist_ok=True)
-        workbook_path = job_dir / Path(workbook.filename).name
-        image_path = job_dir / f"{workbook_path.stem} - report-2-pivot.png"
-        try:
-            await save_upload_file(workbook, workbook_path)
-            result = await run_in_threadpool(
-                _run_email_report_2,
-                workbook_path,
-                image_path,
-                recipient.strip(),
-                subject.strip(),
-                message,
-                True,
-            )
-            result["image_path"] = str(image_path)
-            return _prepared_email_result(
-                result, message, REPORT_2_IMAGE_IDS, recipient.strip(), subject.strip()
-            )
-        except Exception as exc:
-            logger.exception("Report 2 email failed for %s", workbook_path)
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return await _prepare_uploaded_report(
+            2,
+            workbook,
+            recipient,
+            subject,
+            message,
+            REPORT_2_IMAGE_IDS,
+            "message must contain all five Report 2 image Content-IDs for inline Outlook rendering.",
+        )
 
     @router.post("/email-report-3/send")
     async def send_email_report_3(
@@ -389,37 +211,15 @@ def create_router(*, app_root: Path, frontend_page: Callable[[str], FileResponse
         ),
         dry_run: bool = Form(default=True),
     ) -> dict[str, object]:
-        if not workbook.filename or not workbook.filename.lower().endswith((".xlsx", ".xlsm")):
-            raise HTTPException(status_code=400, detail="workbook must be an .xlsx or .xlsm file.")
-        if not recipient.strip():
-            raise HTTPException(status_code=400, detail="recipient is required.")
-        if "cid:report-3-pivot" not in message:
-            raise HTTPException(
-                status_code=400,
-                detail="message must contain cid:report-3-pivot for inline Outlook rendering.",
-            )
-        job_dir = (app_root / EMAIL_WORK_DIRS[3] / uuid.uuid4().hex).resolve()
-        job_dir.mkdir(parents=True, exist_ok=True)
-        workbook_path = job_dir / Path(workbook.filename).name
-        image_path = job_dir / f"{workbook_path.stem} - report-3-pivot.png"
-        try:
-            await save_upload_file(workbook, workbook_path)
-            result = await run_in_threadpool(
-                _run_email_report_3,
-                workbook_path,
-                image_path,
-                recipient.strip(),
-                subject.strip(),
-                message,
-                True,
-            )
-            result["image_path"] = str(image_path)
-            return _prepared_email_result(
-                result, message, ("report-3-pivot",), recipient.strip(), subject.strip()
-            )
-        except Exception as exc:
-            logger.exception("Report 3 email failed for %s", workbook_path)
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return await _prepare_uploaded_report(
+            3,
+            workbook,
+            recipient,
+            subject,
+            message,
+            REPORT_3_IMAGE_IDS,
+            "message must contain cid:report-3-pivot for inline Outlook rendering.",
+        )
 
     @router.post("/email-report-4/send")
     async def send_email_report_4(
@@ -431,37 +231,15 @@ def create_router(*, app_root: Path, frontend_page: Callable[[str], FileResponse
         ),
         dry_run: bool = Form(default=True),
     ) -> dict[str, object]:
-        if not workbook.filename or not workbook.filename.lower().endswith((".xlsx", ".xlsm")):
-            raise HTTPException(status_code=400, detail="workbook must be an .xlsx or .xlsm file.")
-        if not recipient.strip():
-            raise HTTPException(status_code=400, detail="recipient is required.")
-        if any(f"cid:{content_id}" not in message for content_id in REPORT_4_IMAGE_IDS):
-            raise HTTPException(
-                status_code=400,
-                detail="message must contain all four Report 4 image Content-IDs for inline Outlook rendering.",
-            )
-        job_dir = (app_root / EMAIL_WORK_DIRS[4] / uuid.uuid4().hex).resolve()
-        job_dir.mkdir(parents=True, exist_ok=True)
-        workbook_path = job_dir / Path(workbook.filename).name
-        image_path = job_dir / f"{workbook_path.stem} - report-4-pivot.png"
-        try:
-            await save_upload_file(workbook, workbook_path)
-            result = await run_in_threadpool(
-                _run_email_report_4,
-                workbook_path,
-                image_path,
-                recipient.strip(),
-                subject.strip(),
-                message,
-                True,
-            )
-            result["image_path"] = str(image_path)
-            return _prepared_email_result(
-                result, message, REPORT_4_IMAGE_IDS, recipient.strip(), subject.strip()
-            )
-        except Exception as exc:
-            logger.exception("Report 4 email failed for %s", workbook_path)
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return await _prepare_uploaded_report(
+            4,
+            workbook,
+            recipient,
+            subject,
+            message,
+            REPORT_4_IMAGE_IDS,
+            "message must contain all four Report 4 image Content-IDs for inline Outlook rendering.",
+        )
 
     @router.post("/email-report/prepare")
     async def prepare_email_report(

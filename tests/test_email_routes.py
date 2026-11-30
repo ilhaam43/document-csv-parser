@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 import app
 from report_web import email
+from send_report_1_email import LEGEND_CAPTURE_SCALE, TABLE_CAPTURE_SCALE
 from send_report_2_email import REPORT_2_IMAGE_IDS
 from send_report_4_email import REPORT_4_IMAGE_IDS
 
@@ -40,6 +41,11 @@ class EmailRoutesTests(unittest.TestCase):
             self.assertEqual(workbook.read_bytes(), b"workbook")
             self.assertEqual(worksheet, "PIVOT")
             self.assertEqual(cell_range, "A1:B2")
+            is_legend = image_path.suffix == ".png"
+            self.assertEqual(
+                kwargs["scale"], LEGEND_CAPTURE_SCALE if is_legend else TABLE_CAPTURE_SCALE
+            )
+            self.assertIs(kwargs.get("trim_whitespace", False), is_legend)
             image_path.write_bytes(b"image")
 
         with TemporaryDirectory() as directory:
@@ -60,10 +66,13 @@ class EmailRoutesTests(unittest.TestCase):
                 patch.object(email, "report_3_target_complete_range", return_value="A1:B2"),
                 patch.object(email, "report_4_ranges", return_value=ranges(4)),
                 patch.object(email, "excel_range_to_png", side_effect=capture),
-                patch.object(email, "send_report_email") as send,
+                patch("send_report_1_email.request.urlopen") as send,
             ):
                 for number, content_ids in ids_by_report.items():
-                    for route in ("/email-report/prepare", f"/email-report-{number}/send"):
+                    routes = ["/email-report/prepare", f"/email-report-{number}/send"]
+                    if number == 1:
+                        routes.append("/email-report/send")
+                    for route in routes:
                         with self.subTest(number=number, route=route):
                             payload = {
                                 "report_number": str(number),
@@ -89,6 +98,22 @@ class EmailRoutesTests(unittest.TestCase):
                                 result["email_message"],
                                 "".join(f'<img src="{url}">' for url in urls),
                             )
+                            if number == 3:
+                                self.assertEqual(result["image_filename"], "file10.jpg")
+                                self.assertEqual(result["range"], "A1:B2")
+                                self.assertNotIn("image_filenames", result)
+                                self.assertNotIn("ranges", result)
+                            else:
+                                self.assertEqual(result["image_filenames"], expected_files[number])
+                                self.assertEqual(result["ranges"], ["A1:B2"] * len(content_ids))
+                                self.assertNotIn("image_filename", result)
+                            if number == 1:
+                                self.assertEqual(Path(result["image_dir"]).name, "images")
+                            else:
+                                self.assertEqual(
+                                    Path(result["image_path"]).name,
+                                    f"reference - report-{number}-pivot.png",
+                                )
                 send.assert_not_called()
 
     def test_legacy_email_page_and_sender_download(self) -> None:
