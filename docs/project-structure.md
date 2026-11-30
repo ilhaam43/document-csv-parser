@@ -13,9 +13,9 @@
 
 - `app.py` is the FastAPI entry point (`app:app`). It registers routes and
   owns shared runtime configuration, Excel locking, and output downloads.
-- `report_web/` holds the Report 2 and 3 routes, job handling, and shared upload
-  helpers. These routes submit the same Ongoing and iPhone stages as the
-  Daily Pipeline.
+- `report_web/` holds the Report 2, 3, and 4 routes, job handling, and shared
+  upload helpers. Reports 2 and 3 submit the same Ongoing and iPhone stages
+  as the Daily Pipeline.
 - `pipeline_stage_runner.py` runs the daily, ongoing, iPhone, and IDE generator
   stages in isolated processes. `daily_input_validation.py` validates Report 3
   and Pipeline uploads before Excel starts.
@@ -38,8 +38,10 @@ and the HTTP test dependency `httpx`:
 python -m unittest discover -s tests
 ```
 
-For changes to the Report 2 or 3 routes, also test valid and invalid uploads,
-job status, and download. Run the affected report and the Daily Pipeline with
-the same sample inputs on Windows with Excel before and after the change. Compare
-workbook values, formulas, pivot filters and totals, and visible formatting.
-ZIP timestamps and workbook save metadata are not report data.
+For route changes, test valid and invalid uploads, job status, and download.
+For Reports 2 and 3, check the affected stage in the Daily Pipeline as well.
+For Report 4, check both the IDE List export without Collabs and the legacy
+Dashboard with its Collabs CSV. Use the same sample inputs on Windows with
+Excel before and after the change. Compare workbook values, formulas, pivot
+filters and totals, and visible formatting. ZIP timestamps and workbook save
+metadata are not report data.
