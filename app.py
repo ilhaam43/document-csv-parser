@@ -34,6 +34,7 @@ from csv_to_excel import (
 from csv_to_excel_on_going import (
     output_filename_for_tracking as ongoing_output_filename_for_tracking,
 )
+from daily_input_validation import InputValidationError, validate_pipeline_inputs, validate_report_3_inputs
 from excel_automation_lock import excel_process_lock as _excel_process_lock
 from generate_iphone_tracking import (
     default_output_path as iphone_default_output_path,
@@ -1682,14 +1683,15 @@ async def start_report_3_upload_job(
     job_dir.mkdir(parents=True, exist_ok=True)
     tracking_path = _job_input_path(job_dir, "daily-tracking", tracking_workbook.filename)
     reference_path = _job_input_path(job_dir, "iphone-reference", previous_iphone_workbook.filename)
-    output_filename = iphone_default_output_path(tracking_path).name
-    output_path = (job_dir / output_filename).resolve()
 
     try:
         await _save_upload_file(tracking_workbook, tracking_path)
         await _save_upload_file(previous_iphone_workbook, reference_path)
+        await run_in_threadpool(validate_report_3_inputs, tracking_path, reference_path)
+        output_path = (job_dir / iphone_default_output_path(tracking_path).name).resolve()
     except Exception as exc:
-        logger.exception("Report 3 upload save failed for job %s", job_id)
+        if not isinstance(exc, InputValidationError):
+            logger.exception("Report 3 upload preparation failed for job %s", job_id)
         _set_report_3_job(
             job_id,
             status="failed",
@@ -1742,12 +1744,12 @@ async def convert_report_3_upload(
     job_dir.mkdir(parents=True, exist_ok=True)
     tracking_path = _job_input_path(job_dir, "daily-tracking", tracking_workbook.filename)
     reference_path = _job_input_path(job_dir, "iphone-reference", previous_iphone_workbook.filename)
-    output_filename = iphone_default_output_path(tracking_path).name
-    output_path = (job_dir / output_filename).resolve()
 
     try:
         await _save_upload_file(tracking_workbook, tracking_path)
         await _save_upload_file(previous_iphone_workbook, reference_path)
+        await run_in_threadpool(validate_report_3_inputs, tracking_path, reference_path)
+        output_path = (job_dir / iphone_default_output_path(tracking_path).name).resolve()
         stage_result = await run_in_threadpool(
             _run_locked_excel_stage,
             run_iphone_stage,
@@ -1759,7 +1761,8 @@ async def convert_report_3_upload(
         )
         result = {"elapsed_seconds": round(stage_result.elapsed_seconds, 3)}
     except Exception as exc:
-        logger.exception("Report 3 upload conversion failed for job %s", job_dir.name)
+        if not isinstance(exc, InputValidationError):
+            logger.exception("Report 3 upload conversion failed for job %s", job_dir.name)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     return {
@@ -1912,8 +1915,13 @@ async def start_pipeline_upload_job(
         await _save_upload_file(log_update_status, log_path)
         await _save_upload_file(previous_ongoing_workbook, previous_ongoing_path)
         await _save_upload_file(previous_iphone_workbook, previous_iphone_path)
+        await run_in_threadpool(
+            validate_pipeline_inputs, raw_path, daily_reference_path, log_path,
+            previous_ongoing_path, previous_iphone_path, refresh_template,
+        )
     except Exception as exc:
-        logger.exception("Pipeline upload save failed for job %s", job_id)
+        if not isinstance(exc, InputValidationError):
+            logger.exception("Pipeline upload preparation failed for job %s", job_id)
         _set_pipeline_job(
             job_id,
             status="failed",
@@ -2005,6 +2013,10 @@ async def convert_pipeline_upload(
         await _save_upload_file(log_update_status, log_path)
         await _save_upload_file(previous_ongoing_workbook, previous_ongoing_path)
         await _save_upload_file(previous_iphone_workbook, previous_iphone_path)
+        await run_in_threadpool(
+            validate_pipeline_inputs, raw_path, daily_reference_path, log_path,
+            previous_ongoing_path, previous_iphone_path, refresh_template,
+        )
 
         result = await run_in_threadpool(
             _run_pipeline_conversion,

@@ -225,7 +225,8 @@ def detect_encoding(path: Path) -> str:
 
 
 def detect_delimiter(path: Path, encoding: str) -> str:
-    sample = path.read_text(encoding=encoding, errors="replace")[:8192]
+    with path.open(encoding=encoding, errors="replace") as handle:
+        sample = handle.read(8192)
     try:
         dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
         return dialect.delimiter

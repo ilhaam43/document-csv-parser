@@ -1,13 +1,58 @@
 import unittest
 import uuid
 from html.parser import HTMLParser
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from openpyxl import Workbook
 
 import app as app_module
+from csv_to_excel import LOOKUP_REQUIRED_HEADERS
+
+
+def workbook_upload(filename, sheets):
+    stream = BytesIO()
+    book = Workbook()
+    book.remove(book.active)
+    for title, headers in sheets.items():
+        book.create_sheet(title).append(headers)
+    book.save(stream)
+    book.close()
+    return (filename, stream.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+def daily_upload():
+    return workbook_upload("Daily Tracking 7 September 2026.xlsx", {
+        "ALL ORDER": (*LOOKUP_REQUIRED_HEADERS, "Category MLD"), "PIVOT": ("Summary",),
+    })
+
+
+def iphone_upload():
+    return workbook_upload("Daily Tracking Iphone 4 September 2026.xlsx", {
+        "ALL ORDER": ("Quo",), "ALL ORDER IPHONE": ("#Quo",), "PIVOT": ("Summary",),
+        "ALL ORDER ON PROGRESS 4 Sep": ("Summary",),
+    })
+
+
+def ongoing_upload():
+    return workbook_upload("Daily Tracking 7 September 2026.xlsx", {
+        "ALL ORDER": ("Quo", "Category MLD"), "PIVOT": ("Summary",),
+        "ALL ORDER ON PROGRESS 7 Sep": ("Summary",),
+    })
+
+
+def pipeline_uploads():
+    return {
+        "raw_data": ("DataOrderSD-20260907.csv",
+                     b'#Quo,"Category MLD","Product Category",Extra\nQ1,new,iPhone,x\n', "text/csv"),
+        "yesterday_cleaned_data": daily_upload(),
+        "log_update_status": ("LogUpdateStatusOrderSD.csv", b"#Quo;Start Date\nQ1;2026-09-06\n", "text/csv"),
+        "previous_ongoing_workbook": ongoing_upload(),
+        "previous_iphone_workbook": iphone_upload(),
+    }
 
 
 class ReportJobPathTests(unittest.TestCase):
@@ -203,16 +248,8 @@ class ReportJobPathTests(unittest.TestCase):
                 app_module.REPORT_3_JOBS,
                 app_module.REPORT_3_JOBS_LOCK,
                 {
-                    "tracking_workbook": (
-                        "Daily Tracking 7 September 2026.xlsx",
-                        b"daily",
-                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    ),
-                    "previous_iphone_workbook": (
-                        "Daily Tracking Iphone 4 September 2026.xlsx",
-                        b"iphone",
-                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    ),
+                    "tracking_workbook": daily_upload(),
+                    "previous_iphone_workbook": iphone_upload(),
                 },
             ),
         )
@@ -244,13 +281,7 @@ class ReportJobPathTests(unittest.TestCase):
             ):
                 response = client.post(
                     "/convert/pipeline/upload/jobs",
-                    files={
-                        "raw_data": ("DataOrderSD-20260828-060743.csv", b"quo,status\nQ1,new\n", "text/csv"),
-                        "yesterday_cleaned_data": ("Daily Tracking 27 August 2026.xlsx", b"daily", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
-                        "log_update_status": ("LogUpdateStatusOrderSD-20260828.csv", b"quo,status\nQ1,new\n", "text/csv"),
-                        "previous_ongoing_workbook": ("Daily Tracking 27 August 2026.xlsx", b"ongoing", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
-                        "previous_iphone_workbook": ("Daily Tracking 27 August 2026.xlsx", b"iphone", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
-                    },
+                    files=pipeline_uploads(),
                     data={
                         "job_id": client_job_id,
                         "refresh_template": "true",
@@ -278,6 +309,60 @@ class ReportJobPathTests(unittest.TestCase):
             self.assertEqual(zip_path.parent.name, client_job_id)
             with app_module.PIPELINE_JOBS_LOCK:
                 app_module.PIPELINE_JOBS.pop(client_job_id, None)
+
+    def test_report_3_rejects_wrong_reference_and_corrupt_upload_before_excel(self) -> None:
+        for tracking, reference, message in (
+            (daily_upload(), ongoing_upload(), "Missing worksheet(s): ALL ORDER IPHONE"),
+            (("broken.xlsx", b"not a workbook", "application/octet-stream"), iphone_upload(),
+             "Daily Tracking Excel (broken.xlsx): Cannot read"),
+            (workbook_upload("Daily Tracking 7 September 2026.xlsx", {"ALL ORDER": ("#Quo",)}),
+             iphone_upload(), "missing header(s): Product Category"),
+            (("undated.xlsx", *daily_upload()[1:]), iphone_upload(), "filename must include the report date"),
+        ):
+            for queued in (True, False):
+                with (
+                    self.subTest(message=message, queued=queued),
+                    TemporaryDirectory() as temp_dir,
+                    patch.object(app_module, "API_WORK_DIR", Path(temp_dir)),
+                    patch.object(app_module.REPORT_3_EXECUTOR, "submit") as submit,
+                    patch.object(app_module, "_run_locked_excel_stage") as run,
+                ):
+                    job_id = uuid.uuid4().hex
+                    with TestClient(app_module.app) as client:
+                        response = client.post(
+                            "/convert/report-3/upload" + ("/jobs" if queued else ""),
+                            files={"tracking_workbook": tracking, "previous_iphone_workbook": reference},
+                            data={"job_id": job_id},
+                        )
+                    self.assertEqual(response.status_code, 400, response.text)
+                    self.assertIn(message, response.json()["detail"])
+                    submit.assert_not_called()
+                    run.assert_not_called()
+                    if queued:
+                        self.assertEqual(app_module.REPORT_3_JOBS.pop(job_id)["status"], "failed")
+
+    def test_pipeline_rejects_bad_csv_before_any_stage(self) -> None:
+        for queued in (True, False):
+            with (
+                self.subTest(queued=queued),
+                TemporaryDirectory() as temp_dir,
+                patch.object(app_module, "API_WORK_DIR", Path(temp_dir)),
+                patch.object(app_module.PIPELINE_EXECUTOR, "submit") as submit,
+                patch.object(app_module, "_run_pipeline_conversion") as run,
+            ):
+                files = pipeline_uploads()
+                files["log_update_status"] = ("wrong.csv", b"Quo,Status\nQ1,new\n", "text/csv")
+                job_id = uuid.uuid4().hex
+                with TestClient(app_module.app) as client:
+                    response = client.post("/convert/pipeline/upload" + ("/jobs" if queued else ""),
+                                           files=files, data={"job_id": job_id})
+                self.assertEqual(response.status_code, 400, response.text)
+                self.assertEqual(response.json()["detail"],
+                                 "Log Update Status CSV (wrong.csv): Missing CSV header(s): Start Date.")
+                submit.assert_not_called()
+                run.assert_not_called()
+                if queued:
+                    self.assertEqual(app_module.PIPELINE_JOBS.pop(job_id)["status"], "failed")
 
 
 if __name__ == "__main__":

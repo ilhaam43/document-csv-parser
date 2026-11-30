@@ -307,6 +307,11 @@ python .\run_daily_pipeline.py `
 
 The pipeline runs the Excel COM-based steps one by one for reliability. This is intentional because running multiple Excel COM processes in parallel can cause workbook locks, failed saves, or unstable pivot refreshes.
 
+Report 3 and Daily Pipeline web uploads check required worksheet names and
+headers before starting Excel. The Pipeline also checks the DataOrder and Log
+Update CSV headers. Validation errors identify the upload field and filename.
+These are structure checks, not a full validation of every input row.
+
 Daily Tracking copies completion-column styles by locating the actual template
 headers, so inserted rows do not break format recovery. Percentage formatting
 treats an empty table or Grand Total-only table separately from detail rows.
