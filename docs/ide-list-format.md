@@ -12,6 +12,15 @@ Collabs/GCP is not read, even if supplied. The legacy Dashboard branch continues
 to require its CSV and retains its existing calculations and pivot policies.
 The public Report 4 web form intentionally has no GCP/Collabs upload control;
 the optional CSV API parameter and legacy CLI/backend path remain available.
+See [the legacy Dashboard guide](ide-dashboard-legacy.md) for that workflow.
+
+Run the current format from the repository root:
+
+```powershell
+python .\generate_ide_tracking.py .\input-ide\IDE-list-2026-11-17.xlsx `
+  -r ".\vlookup-ide\Daily Tracking IDE 16 November 2026.xlsx" `
+  -o .\output-ide
+```
 
 `ide_list_format.py` owns the new adapter/writer; `generate_ide_tracking.py`
 dispatches to it. The upload endpoint and isolated IDE worker use the same entry
