@@ -621,6 +621,35 @@ class ReportJobPathTests(unittest.TestCase):
                     self.assertTrue(status["downloaded"])
                     self.assertNotIn("download_url", status)
 
+    def test_pipeline_rejects_wrong_extensions_before_saving_uploads(self) -> None:
+        expected_extensions = {
+            "raw_data": ".csv",
+            "yesterday_cleaned_data": ".xlsx",
+            "log_update_status": ".csv",
+            "previous_ongoing_workbook": ".xlsx",
+            "previous_iphone_workbook": ".xlsx",
+        }
+        with (
+            TemporaryDirectory() as temp_dir,
+            TestClient(app_module.app) as client,
+            patch.object(app_module, "API_WORK_DIR", Path(temp_dir)),
+            patch.object(pipeline, "save_upload_file") as save,
+        ):
+            for route in ("/convert/pipeline/upload", "/convert/pipeline/upload/jobs"):
+                for field, extension in expected_extensions.items():
+                    with self.subTest(route=route, field=field):
+                        job_id = uuid.uuid4().hex
+                        files = pipeline_uploads()
+                        files[field] = ("wrong.txt", b"data", "text/plain")
+                        response = client.post(route, files=files, data={"job_id": job_id})
+                        self.assertEqual(response.status_code, 400, response.text)
+                        self.assertEqual(
+                            response.json()["detail"], f"{field} must be a {extension} file."
+                        )
+                        self.assertNotIn(job_id, pipeline.PIPELINE_JOBS)
+            save.assert_not_called()
+            self.assertEqual(list(Path(temp_dir).iterdir()), [])
+
     def test_pipeline_rejects_bad_csv_before_any_stage(self) -> None:
         for queued in (True, False):
             with (

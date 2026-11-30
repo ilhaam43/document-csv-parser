@@ -11,6 +11,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from pathlib import Path
+from typing import NamedTuple
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -54,6 +55,56 @@ def _get_pipeline_job(job_id: str) -> dict[str, object] | None:
     with PIPELINE_JOBS_LOCK:
         job = PIPELINE_JOBS.get(job_id)
         return dict(job) if job else None
+
+
+class _PipelineUpload(NamedTuple):
+    field: str
+    role: str
+    file: UploadFile
+    filename: str
+
+
+def _validate_uploads(
+    raw_data: UploadFile,
+    yesterday_cleaned_data: UploadFile,
+    log_update_status: UploadFile,
+    previous_ongoing_workbook: UploadFile,
+    previous_iphone_workbook: UploadFile,
+) -> tuple[_PipelineUpload, ...]:
+    files = (
+        ("raw_data", "raw-data", raw_data, ".csv"),
+        ("yesterday_cleaned_data", "daily-reference", yesterday_cleaned_data, ".xlsx"),
+        ("log_update_status", "log-update", log_update_status, ".csv"),
+        ("previous_ongoing_workbook", "ongoing-reference", previous_ongoing_workbook, ".xlsx"),
+        ("previous_iphone_workbook", "iphone-reference", previous_iphone_workbook, ".xlsx"),
+    )
+    uploads = []
+    for field, role, file, suffix in files:
+        filename = file.filename
+        if not filename or not filename.lower().endswith(suffix):
+            raise HTTPException(status_code=400, detail=f"{field} must be a {suffix} file.")
+        uploads.append(_PipelineUpload(field, role, file, filename))
+    return tuple(uploads)
+
+
+def _pipeline_input_paths(job_dir: Path, uploads: tuple[_PipelineUpload, ...]) -> tuple[Path, ...]:
+    job_dir.mkdir(parents=True, exist_ok=True)
+    return tuple(job_input_path(job_dir, upload.role, upload.filename) for upload in uploads)
+
+
+async def _save_and_validate_inputs(
+    uploads: tuple[_PipelineUpload, ...], input_paths: tuple[Path, ...], refresh_template: bool
+) -> None:
+    for upload, path in zip(uploads, input_paths, strict=True):
+        await save_upload_file(upload.file, path)
+    await run_in_threadpool(validate_pipeline_inputs, *input_paths, refresh_template)
+
+
+def _write_pipeline_zip(zip_path: Path, output_files: list[str]) -> None:
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for file in output_files:
+            path = Path(file)
+            archive.write(path, arcname=path.name)
 
 
 def create_router(
@@ -171,12 +222,7 @@ def create_router(
                 refresh_template,
                 ongoing_with_pivot,
             )
-            output_files = [Path(path) for path in result["output_files"]]
-            with zipfile.ZipFile(
-                pipeline_zip_path, "w", compression=zipfile.ZIP_DEFLATED
-            ) as archive:
-                for output_file in output_files:
-                    archive.write(output_file, arcname=output_file.name)
+            _write_pipeline_zip(pipeline_zip_path, result["output_files"])
             return result
 
         result = run_with_excel_watchdog(
@@ -255,33 +301,13 @@ def create_router(
         refresh_template: bool = Form(default=True),
         ongoing_with_pivot: bool = Form(default=False),
     ) -> dict[str, object]:
-        if not raw_data.filename or not raw_data.filename.lower().endswith(".csv"):
-            raise HTTPException(status_code=400, detail="raw_data must be a .csv file.")
-        if (
-            not yesterday_cleaned_data.filename
-            or not yesterday_cleaned_data.filename.lower().endswith(".xlsx")
-        ):
-            raise HTTPException(
-                status_code=400, detail="yesterday_cleaned_data must be a .xlsx file."
-            )
-        if not log_update_status.filename or not log_update_status.filename.lower().endswith(
-            ".csv"
-        ):
-            raise HTTPException(status_code=400, detail="log_update_status must be a .csv file.")
-        if (
-            not previous_ongoing_workbook.filename
-            or not previous_ongoing_workbook.filename.lower().endswith(".xlsx")
-        ):
-            raise HTTPException(
-                status_code=400, detail="previous_ongoing_workbook must be a .xlsx file."
-            )
-        if (
-            not previous_iphone_workbook.filename
-            or not previous_iphone_workbook.filename.lower().endswith(".xlsx")
-        ):
-            raise HTTPException(
-                status_code=400, detail="previous_iphone_workbook must be a .xlsx file."
-            )
+        uploads = _validate_uploads(
+            raw_data,
+            yesterday_cleaned_data,
+            log_update_status,
+            previous_ongoing_workbook,
+            previous_iphone_workbook,
+        )
 
         job_id = normalize_upload_job_id(job_id)
 
@@ -295,36 +321,12 @@ def create_router(
             }
 
         job_dir = job_directory(job_id)
-        job_dir.mkdir(parents=True, exist_ok=True)
-        raw_path = job_input_path(job_dir, "raw-data", raw_data.filename)
-        daily_reference_path = job_input_path(
-            job_dir, "daily-reference", yesterday_cleaned_data.filename
-        )
-        log_path = job_input_path(job_dir, "log-update", log_update_status.filename)
-        previous_ongoing_path = job_input_path(
-            job_dir, "ongoing-reference", previous_ongoing_workbook.filename
-        )
-        previous_iphone_path = job_input_path(
-            job_dir, "iphone-reference", previous_iphone_workbook.filename
-        )
+        input_paths = _pipeline_input_paths(job_dir, uploads)
         output_dir = (job_dir / "pipeline-output").resolve()
         pipeline_zip_path = (job_dir / "daily-pipeline-output.zip").resolve()
 
         try:
-            await save_upload_file(raw_data, raw_path)
-            await save_upload_file(yesterday_cleaned_data, daily_reference_path)
-            await save_upload_file(log_update_status, log_path)
-            await save_upload_file(previous_ongoing_workbook, previous_ongoing_path)
-            await save_upload_file(previous_iphone_workbook, previous_iphone_path)
-            await run_in_threadpool(
-                validate_pipeline_inputs,
-                raw_path,
-                daily_reference_path,
-                log_path,
-                previous_ongoing_path,
-                previous_iphone_path,
-                refresh_template,
-            )
+            await _save_and_validate_inputs(uploads, input_paths, refresh_template)
         except Exception as exc:
             if not isinstance(exc, InputValidationError):
                 logger.exception("Pipeline upload preparation failed for job %s", job_id)
@@ -336,16 +338,16 @@ def create_router(
             )
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+        input_filenames = {
+            f"{upload.field}_filename": path.name
+            for upload, path in zip(uploads, input_paths, strict=True)
+        }
         with PIPELINE_JOBS_LOCK:
             PIPELINE_JOBS[job_id].update(
                 {
                     "status": "queued",
                     "updated_at": now_seconds(),
-                    "raw_data_filename": raw_path.name,
-                    "yesterday_cleaned_data_filename": daily_reference_path.name,
-                    "log_update_status_filename": log_path.name,
-                    "previous_ongoing_workbook_filename": previous_ongoing_path.name,
-                    "previous_iphone_workbook_filename": previous_iphone_path.name,
+                    **input_filenames,
                     "filename": pipeline_zip_path.name,
                     "refresh_template": refresh_template,
                     "ongoing_with_pivot": ongoing_with_pivot,
@@ -355,11 +357,7 @@ def create_router(
         PIPELINE_EXECUTOR.submit(
             _run_pipeline_upload_job,
             job_id,
-            raw_path,
-            daily_reference_path,
-            log_path,
-            previous_ongoing_path,
-            previous_iphone_path,
+            *input_paths,
             output_dir,
             pipeline_zip_path,
             refresh_template,
@@ -373,11 +371,7 @@ def create_router(
             "status": "queued",
             "status_url": f"/jobs/pipeline/{job_id}",
             "filename": pipeline_zip_path.name,
-            "raw_data_filename": raw_path.name,
-            "yesterday_cleaned_data_filename": daily_reference_path.name,
-            "log_update_status_filename": log_path.name,
-            "previous_ongoing_workbook_filename": previous_ongoing_path.name,
-            "previous_iphone_workbook_filename": previous_iphone_path.name,
+            **input_filenames,
             "refresh_template": refresh_template,
             "ongoing_with_pivot": ongoing_with_pivot,
         }
@@ -393,84 +387,31 @@ def create_router(
         refresh_template: bool = Form(default=True),
         ongoing_with_pivot: bool = Form(default=False),
     ) -> dict[str, object]:
-        if not raw_data.filename or not raw_data.filename.lower().endswith(".csv"):
-            raise HTTPException(status_code=400, detail="raw_data must be a .csv file.")
-        if (
-            not yesterday_cleaned_data.filename
-            or not yesterday_cleaned_data.filename.lower().endswith(".xlsx")
-        ):
-            raise HTTPException(
-                status_code=400, detail="yesterday_cleaned_data must be a .xlsx file."
-            )
-        if not log_update_status.filename or not log_update_status.filename.lower().endswith(
-            ".csv"
-        ):
-            raise HTTPException(status_code=400, detail="log_update_status must be a .csv file.")
-        if (
-            not previous_ongoing_workbook.filename
-            or not previous_ongoing_workbook.filename.lower().endswith(".xlsx")
-        ):
-            raise HTTPException(
-                status_code=400, detail="previous_ongoing_workbook must be a .xlsx file."
-            )
-        if (
-            not previous_iphone_workbook.filename
-            or not previous_iphone_workbook.filename.lower().endswith(".xlsx")
-        ):
-            raise HTTPException(
-                status_code=400, detail="previous_iphone_workbook must be a .xlsx file."
-            )
+        uploads = _validate_uploads(
+            raw_data,
+            yesterday_cleaned_data,
+            log_update_status,
+            previous_ongoing_workbook,
+            previous_iphone_workbook,
+        )
 
         job_dir = job_directory(uuid.uuid4().hex)
-        job_dir.mkdir(parents=True, exist_ok=True)
-        raw_path = job_input_path(job_dir, "raw-data", raw_data.filename)
-        daily_reference_path = job_input_path(
-            job_dir, "daily-reference", yesterday_cleaned_data.filename
-        )
-        log_path = job_input_path(job_dir, "log-update", log_update_status.filename)
-        previous_ongoing_path = job_input_path(
-            job_dir, "ongoing-reference", previous_ongoing_workbook.filename
-        )
-        previous_iphone_path = job_input_path(
-            job_dir, "iphone-reference", previous_iphone_workbook.filename
-        )
+        input_paths = _pipeline_input_paths(job_dir, uploads)
         conversion_output_dir = (job_dir / "pipeline-output").resolve()
         pipeline_zip_path = job_dir / "daily-pipeline-output.zip"
 
         try:
-            await save_upload_file(raw_data, raw_path)
-            await save_upload_file(yesterday_cleaned_data, daily_reference_path)
-            await save_upload_file(log_update_status, log_path)
-            await save_upload_file(previous_ongoing_workbook, previous_ongoing_path)
-            await save_upload_file(previous_iphone_workbook, previous_iphone_path)
-            await run_in_threadpool(
-                validate_pipeline_inputs,
-                raw_path,
-                daily_reference_path,
-                log_path,
-                previous_ongoing_path,
-                previous_iphone_path,
-                refresh_template,
-            )
+            await _save_and_validate_inputs(uploads, input_paths, refresh_template)
 
             result = await run_in_threadpool(
                 _run_pipeline_conversion,
-                raw_path,
-                daily_reference_path,
-                log_path,
-                previous_ongoing_path,
-                previous_iphone_path,
+                *input_paths,
                 conversion_output_dir,
                 refresh_template,
                 ongoing_with_pivot,
             )
 
-            output_files = [Path(path) for path in result["output_files"]]
-            with zipfile.ZipFile(
-                pipeline_zip_path, "w", compression=zipfile.ZIP_DEFLATED
-            ) as archive:
-                for output_file in output_files:
-                    archive.write(output_file, arcname=output_file.name)
+            _write_pipeline_zip(pipeline_zip_path, result["output_files"])
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
