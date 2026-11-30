@@ -1,5 +1,6 @@
 import unittest
 import uuid
+from contextlib import nullcontext
 from html.parser import HTMLParser
 from io import BytesIO
 from pathlib import Path
@@ -11,7 +12,8 @@ from openpyxl import Workbook
 
 import app as app_module
 from csv_to_excel import LOOKUP_REQUIRED_HEADERS
-from report_web import report_3
+from pipeline_stage_runner import StageProcessResult
+from report_web import report_2, report_3
 
 
 def workbook_upload(filename, sheets):
@@ -226,9 +228,9 @@ class ReportJobPathTests(unittest.TestCase):
         cases = (
             (
                 "/convert/report-2/upload/jobs",
-                app_module.REPORT_2_EXECUTOR,
-                app_module.REPORT_2_JOBS,
-                app_module.REPORT_2_JOBS_LOCK,
+                report_2.REPORT_2_EXECUTOR,
+                report_2.REPORT_2_JOBS,
+                report_2.REPORT_2_JOBS_LOCK,
                 {
                     "tracking_workbook": (
                         "Daily Tracking 7 September 2026.xlsx",
@@ -310,6 +312,56 @@ class ReportJobPathTests(unittest.TestCase):
             self.assertEqual(zip_path.parent.name, client_job_id)
             with app_module.PIPELINE_JOBS_LOCK:
                 app_module.PIPELINE_JOBS.pop(client_job_id, None)
+
+    def test_report_2_uploads_preserve_pivot_options_and_download_contract(self) -> None:
+        for queued in (True, False):
+            job_id = uuid.uuid4().hex
+            contents = ongoing_upload()[1]
+
+            def run_ongoing(tracking, log, reference, output, with_pivot, *args, **kwargs):
+                self.assertEqual(tracking.parent.name, "daily-tracking")
+                self.assertEqual(log.parent.name, "log-update")
+                self.assertEqual(reference.parent.name, "ongoing-reference")
+                self.assertIs(with_pivot, not queued)
+                output.write_bytes(contents)
+                return StageProcessResult("", "", 1.5)
+
+            with (
+                self.subTest(queued=queued),
+                TemporaryDirectory() as temp_dir,
+                TestClient(app_module.app) as client,
+                patch.object(app_module, "API_WORK_DIR", Path(temp_dir)),
+                patch.object(app_module, "_excel_process_lock", side_effect=lambda _: nullcontext()),
+                patch.object(report_2, "run_ongoing_stage", side_effect=run_ongoing) as stage,
+                patch.object(report_2.REPORT_2_EXECUTOR, "submit",
+                             side_effect=lambda run, *args: run(*args)),
+            ):
+                self.addCleanup(report_2.REPORT_2_JOBS.pop, job_id, None)
+                inputs = {
+                    "tracking_workbook": daily_upload(),
+                    "previous_ongoing_workbook": ongoing_upload(),
+                    "log_update_status": ("Log.csv", b"#Quo;Start Date\nQ1;2026-09-06\n", "text/csv"),
+                }
+                route = "/convert/report-2/upload" + ("/jobs" if queued else "")
+                data = {"job_id": job_id} if queued else {"with_pivot": "true"}
+                response = client.post(route, files=inputs, data=data)
+                self.assertEqual(response.status_code, 200, response.text)
+                payload = response.json()
+                self.assertIs(payload["with_pivot"], not queued)
+                if queued:
+                    self.assertEqual(payload["status"], "queued")
+                    payload = client.get(payload["status_url"]).json()
+                    self.assertEqual(payload["status"], "succeeded")
+                self.assertEqual(payload["elapsed_seconds"], 1.5)
+                self.assertEqual(payload["filename"], "Daily Tracking 7 September 2026 On Going.xlsx")
+                download = client.get(payload["download_url"])
+                self.assertEqual(download.status_code, 200)
+                self.assertEqual(download.content, contents)
+                self.assertFalse(stage.call_args.args[3].exists())
+                if queued:
+                    status = client.get(f"/jobs/report-2/{job_id}").json()
+                    self.assertTrue(status["downloaded"])
+                    self.assertNotIn("download_url", status)
 
     def test_report_3_status_and_shared_download_use_the_same_job(self) -> None:
         job_id = uuid.uuid4().hex
