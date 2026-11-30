@@ -11,6 +11,7 @@ from openpyxl import Workbook
 
 import app as app_module
 from csv_to_excel import LOOKUP_REQUIRED_HEADERS
+from report_web import report_3
 
 
 def workbook_upload(filename, sheets):
@@ -244,9 +245,9 @@ class ReportJobPathTests(unittest.TestCase):
             ),
             (
                 "/convert/report-3/upload/jobs",
-                app_module.REPORT_3_EXECUTOR,
-                app_module.REPORT_3_JOBS,
-                app_module.REPORT_3_JOBS_LOCK,
+                report_3.REPORT_3_EXECUTOR,
+                report_3.REPORT_3_JOBS,
+                report_3.REPORT_3_JOBS_LOCK,
                 {
                     "tracking_workbook": daily_upload(),
                     "previous_iphone_workbook": iphone_upload(),
@@ -310,6 +311,45 @@ class ReportJobPathTests(unittest.TestCase):
             with app_module.PIPELINE_JOBS_LOCK:
                 app_module.PIPELINE_JOBS.pop(client_job_id, None)
 
+    def test_report_3_status_and_shared_download_use_the_same_job(self) -> None:
+        job_id = uuid.uuid4().hex
+        with (
+            TemporaryDirectory() as temp_dir,
+            TestClient(app_module.app) as client,
+            patch.object(app_module, "API_WORK_DIR", Path(temp_dir)),
+            patch.object(report_3.REPORT_3_EXECUTOR, "submit") as submit,
+        ):
+            self.addCleanup(report_3.REPORT_3_JOBS.pop, job_id, None)
+            page = client.get("/report-3")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("/static/report-3.js", page.text)
+            response = client.post(
+                "/convert/report-3/upload/jobs",
+                files={"tracking_workbook": daily_upload(), "previous_iphone_workbook": iphone_upload()},
+                data={"job_id": job_id},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            status_url = response.json()["status_url"]
+            self.assertEqual(status_url, f"/jobs/report-3/{job_id}")
+            queued = client.get(status_url).json()
+            self.assertEqual(queued["status"], "queued")
+            self.assertNotIn("download_url", queued)
+
+            output_path = submit.call_args.args[-1]
+            contents = iphone_upload()[1]
+            output_path.write_bytes(contents)
+            report_3.set_report_3_job(job_id, status="succeeded", elapsed_seconds=1.5)
+            finished = client.get(status_url).json()
+            self.assertEqual(finished["elapsed_seconds"], 1.5)
+            download = client.get(finished["download_url"])
+            self.assertEqual(download.status_code, 200)
+            self.assertEqual(download.content, contents)
+
+            downloaded = client.get(status_url).json()
+            self.assertTrue(downloaded["downloaded"])
+            self.assertNotIn("download_url", downloaded)
+            self.assertFalse(output_path.exists())
+
     def test_report_3_rejects_wrong_reference_and_corrupt_upload_before_excel(self) -> None:
         for tracking, reference, message in (
             (daily_upload(), ongoing_upload(), "Missing worksheet(s): ALL ORDER IPHONE"),
@@ -324,8 +364,8 @@ class ReportJobPathTests(unittest.TestCase):
                     self.subTest(message=message, queued=queued),
                     TemporaryDirectory() as temp_dir,
                     patch.object(app_module, "API_WORK_DIR", Path(temp_dir)),
-                    patch.object(app_module.REPORT_3_EXECUTOR, "submit") as submit,
-                    patch.object(app_module, "_run_locked_excel_stage") as run,
+                    patch.object(report_3.REPORT_3_EXECUTOR, "submit") as submit,
+                    patch.object(report_3, "run_iphone_stage") as run,
                 ):
                     job_id = uuid.uuid4().hex
                     with TestClient(app_module.app) as client:
@@ -339,7 +379,7 @@ class ReportJobPathTests(unittest.TestCase):
                     submit.assert_not_called()
                     run.assert_not_called()
                     if queued:
-                        self.assertEqual(app_module.REPORT_3_JOBS.pop(job_id)["status"], "failed")
+                        self.assertEqual(report_3.REPORT_3_JOBS.pop(job_id)["status"], "failed")
 
     def test_pipeline_rejects_bad_csv_before_any_stage(self) -> None:
         for queued in (True, False):

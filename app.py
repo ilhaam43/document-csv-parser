@@ -14,7 +14,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -34,7 +33,7 @@ from csv_to_excel import (
 from csv_to_excel_on_going import (
     output_filename_for_tracking as ongoing_output_filename_for_tracking,
 )
-from daily_input_validation import InputValidationError, validate_pipeline_inputs, validate_report_3_inputs
+from daily_input_validation import InputValidationError, validate_pipeline_inputs
 from excel_automation_lock import excel_process_lock as _excel_process_lock
 from generate_iphone_tracking import (
     default_output_path as iphone_default_output_path,
@@ -49,6 +48,14 @@ from send_report_3_email import report_3_target_complete_range
 from send_report_4_email import REPORT_4_IMAGE_IDS, report_4_ranges
 from screenshot_upload import report_screenshot_targets, replace_inline_image_sources
 from pipeline_stage_runner import run_daily_stage, run_ide_stage, run_iphone_stage, run_ongoing_stage
+from report_web import report_3
+from report_web.common import (
+    download_url as _download_url,
+    job_input_path as _job_input_path,
+    normalize_upload_job_id as _normalize_upload_job_id,
+    now_seconds as _now_seconds,
+    save_upload_file as _save_upload_file,
+)
 from weekly.api import router as weekly_router
 
 
@@ -95,9 +102,6 @@ REPORT_1_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="report
 REPORT_2_JOBS: dict[str, dict[str, object]] = {}
 REPORT_2_JOBS_LOCK = threading.Lock()
 REPORT_2_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="report-2")
-REPORT_3_JOBS: dict[str, dict[str, object]] = {}
-REPORT_3_JOBS_LOCK = threading.Lock()
-REPORT_3_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="report-3")
 REPORT_4_JOBS: dict[str, dict[str, object]] = {}
 REPORT_4_JOBS_LOCK = threading.Lock()
 REPORT_4_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="report-4")
@@ -107,7 +111,6 @@ PIPELINE_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pipeli
 EXCEL_COM_LOCK = threading.RLock()
 REPORT_1_EXCEL_TIMEOUT_SECONDS = 25 * 60
 REPORT_2_EXCEL_TIMEOUT_SECONDS = 25 * 60
-REPORT_3_EXCEL_TIMEOUT_SECONDS = 25 * 60
 REPORT_4_EXCEL_TIMEOUT_SECONDS = 25 * 60
 PIPELINE_EXCEL_TIMEOUT_SECONDS = 60 * 60
 
@@ -166,8 +169,8 @@ def _resolve_path(value: str | Path) -> Path:
     return (APP_ROOT / path).resolve()
 
 
-def _download_url(request: Request, job_id: str, filename: str) -> str:
-    return f"/outputs/{job_id}/{quote(filename)}"
+def _api_job_directory(job_id: str) -> Path:
+    return (APP_ROOT / API_WORK_DIR / job_id).resolve()
 
 
 def _prepared_email_result(
@@ -282,31 +285,6 @@ def _run_email_report_4(workbook_path: Path, image_path: Path, recipient: str, s
     return result
 
 
-async def _save_upload_file(upload: UploadFile, destination: Path) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with destination.open("wb") as handle:
-        while chunk := await upload.read(1024 * 1024):
-            handle.write(chunk)
-
-
-def _job_input_path(job_dir: Path, input_name: str, filename: str) -> Path:
-    """Keep uploaded roles isolated while preserving source filenames."""
-    return (job_dir / "input" / input_name / Path(filename).name).resolve()
-
-
-def _now_seconds() -> float:
-    return round(time.time(), 3)
-
-
-def _normalize_upload_job_id(job_id: str | None) -> str:
-    if not job_id:
-        return uuid.uuid4().hex
-    try:
-        return uuid.UUID(job_id).hex
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="job_id must be a valid UUID.") from exc
-
-
 def _set_report_1_job(job_id: str, **updates: object) -> None:
     with REPORT_1_JOBS_LOCK:
         job = REPORT_1_JOBS.get(job_id)
@@ -334,21 +312,6 @@ def _set_report_2_job(job_id: str, **updates: object) -> None:
 def _get_report_2_job(job_id: str) -> dict[str, object] | None:
     with REPORT_2_JOBS_LOCK:
         job = REPORT_2_JOBS.get(job_id)
-        return dict(job) if job else None
-
-
-def _set_report_3_job(job_id: str, **updates: object) -> None:
-    with REPORT_3_JOBS_LOCK:
-        job = REPORT_3_JOBS.get(job_id)
-        if not job:
-            return
-        job.update(updates)
-        job["updated_at"] = _now_seconds()
-
-
-def _get_report_3_job(job_id: str) -> dict[str, object] | None:
-    with REPORT_3_JOBS_LOCK:
-        job = REPORT_3_JOBS.get(job_id)
         return dict(job) if job else None
 
 
@@ -389,7 +352,7 @@ def _mark_job_downloaded(job_id: str) -> None:
     }
     _set_report_1_job(job_id, **updates)
     _set_report_2_job(job_id, **updates)
-    _set_report_3_job(job_id, **updates)
+    report_3.set_report_3_job(job_id, **updates)
     _set_report_4_job(job_id, **updates)
     _set_pipeline_job(job_id, **updates)
 
@@ -718,7 +681,7 @@ def _run_pipeline_conversion(
                     daily_output_path,
                     previous_iphone_workbook_path,
                     iphone_output_path,
-                    REPORT_3_EXCEL_TIMEOUT_SECONDS,
+                    report_3.REPORT_3_EXCEL_TIMEOUT_SECONDS,
                 ),
             )
     elapsed_seconds = time.perf_counter() - started
@@ -731,50 +694,6 @@ def _run_pipeline_conversion(
         "refresh_template": refresh_template,
         "ongoing_with_pivot": ongoing_with_pivot,
     }
-
-
-def _run_report_3_upload_job(
-    job_id: str,
-    tracking_path: Path,
-    reference_path: Path,
-    output_path: Path,
-) -> None:
-    _set_report_3_job(job_id, status="running", started_at=_now_seconds())
-
-    def work() -> dict[str, object]:
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        result = run_iphone_stage(
-            tracking_path,
-            reference_path,
-            output_path,
-            REPORT_3_EXCEL_TIMEOUT_SECONDS,
-        )
-        return {
-            "elapsed_seconds": round(result.elapsed_seconds, 3),
-            "stdout": result.stdout,
-            "stderr": result.stderr,
-        }
-
-    result = _run_with_excel_watchdog(
-        "Report 3",
-        job_id,
-        _set_report_3_job,
-        output_path.parent,
-        REPORT_3_EXCEL_TIMEOUT_SECONDS,
-        work,
-    )
-    if result is None:
-        return
-    _set_report_3_job(
-        job_id,
-        status="succeeded",
-        completed_at=_now_seconds(),
-        elapsed_seconds=result["elapsed_seconds"],
-        filename=output_path.name,
-        output_file=str(output_path),
-        stdout=result.get("stdout", ""),
-        stderr=result.get("stderr", ""),
-    )
 
 
 def _run_report_4_upload_job(
@@ -919,11 +838,6 @@ def upload_page() -> FileResponse:
 @app.get("/report-2")
 def report_2_page() -> FileResponse:
     return frontend_page("report-2.html")
-
-
-@app.get("/report-3")
-def report_3_page() -> FileResponse:
-    return frontend_page("report-3.html")
 
 
 @app.get("/report-4")
@@ -1192,37 +1106,6 @@ def report_2_job_status(request: Request, job_id: str) -> dict[str, object]:
     return response
 
 
-@app.get("/jobs/report-3/{job_id}")
-def report_3_job_status(request: Request, job_id: str) -> dict[str, object]:
-    try:
-        uuid.UUID(job_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail="Job not found.") from exc
-
-    job = _get_report_3_job(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found.")
-
-    response = {
-        "job_id": job_id,
-        "status": job["status"],
-        "created_at": job["created_at"],
-        "updated_at": job["updated_at"],
-        "tracking_workbook_filename": job.get("tracking_workbook_filename"),
-        "previous_iphone_workbook_filename": job.get("previous_iphone_workbook_filename"),
-        "filename": job.get("filename"),
-        "elapsed_seconds": job.get("elapsed_seconds"),
-        "error": job.get("error"),
-        "downloaded": job.get("downloaded", False),
-        "downloaded_at": job.get("downloaded_at"),
-    }
-    if job.get("status") == "succeeded" and job.get("filename") and not job.get("downloaded"):
-        response["success"] = True
-        response["message"] = "Report 3 iPhone workbook generated successfully."
-        response["download_url"] = _download_url(request, job_id, str(job["filename"]))
-    return response
-
-
 @app.get("/jobs/report-4/{job_id}")
 def report_4_job_status(request: Request, job_id: str) -> dict[str, object]:
     try:
@@ -1312,7 +1195,7 @@ def download_output(job_id: str, filename: str) -> FileResponse:
     if safe_filename != filename:
         raise HTTPException(status_code=404, detail="Output file not found.")
 
-    job_dir = (APP_ROOT / API_WORK_DIR / job_id).resolve()
+    job_dir = _api_job_directory(job_id)
     output_path = (job_dir / safe_filename).resolve()
     if output_path.parent != job_dir or not output_path.is_file():
         raise HTTPException(status_code=404, detail="Output file not found.")
@@ -1657,126 +1540,6 @@ async def convert_report_2_upload(
     }
 
 
-@app.post("/convert/report-3/upload/jobs")
-async def start_report_3_upload_job(
-    request: Request,
-    tracking_workbook: UploadFile = File(...),
-    previous_iphone_workbook: UploadFile = File(...),
-    job_id: str | None = Form(default=None),
-) -> dict[str, object]:
-    if not tracking_workbook.filename or not tracking_workbook.filename.lower().endswith(".xlsx"):
-        raise HTTPException(status_code=400, detail="tracking_workbook must be a .xlsx file.")
-    if not previous_iphone_workbook.filename or not previous_iphone_workbook.filename.lower().endswith(".xlsx"):
-        raise HTTPException(status_code=400, detail="previous_iphone_workbook must be a .xlsx file.")
-
-    job_id = _normalize_upload_job_id(job_id)
-    with REPORT_3_JOBS_LOCK:
-        if job_id in REPORT_3_JOBS:
-            raise HTTPException(status_code=409, detail="Report 3 job already exists.")
-        REPORT_3_JOBS[job_id] = {
-            "status": "uploading",
-            "created_at": _now_seconds(),
-            "updated_at": _now_seconds(),
-        }
-
-    job_dir = (APP_ROOT / API_WORK_DIR / job_id).resolve()
-    job_dir.mkdir(parents=True, exist_ok=True)
-    tracking_path = _job_input_path(job_dir, "daily-tracking", tracking_workbook.filename)
-    reference_path = _job_input_path(job_dir, "iphone-reference", previous_iphone_workbook.filename)
-
-    try:
-        await _save_upload_file(tracking_workbook, tracking_path)
-        await _save_upload_file(previous_iphone_workbook, reference_path)
-        await run_in_threadpool(validate_report_3_inputs, tracking_path, reference_path)
-        output_path = (job_dir / iphone_default_output_path(tracking_path).name).resolve()
-    except Exception as exc:
-        if not isinstance(exc, InputValidationError):
-            logger.exception("Report 3 upload preparation failed for job %s", job_id)
-        _set_report_3_job(
-            job_id,
-            status="failed",
-            completed_at=_now_seconds(),
-            error=str(exc),
-        )
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    with REPORT_3_JOBS_LOCK:
-        REPORT_3_JOBS[job_id].update({
-            "status": "queued",
-            "updated_at": _now_seconds(),
-            "tracking_workbook_filename": tracking_path.name,
-            "previous_iphone_workbook_filename": reference_path.name,
-            "filename": output_path.name,
-        })
-
-    REPORT_3_EXECUTOR.submit(
-        _run_report_3_upload_job,
-        job_id,
-        tracking_path,
-        reference_path,
-        output_path,
-    )
-
-    return {
-        "success": True,
-        "message": "Report 3 conversion queued.",
-        "job_id": job_id,
-        "status": "queued",
-        "status_url": f"/jobs/report-3/{job_id}",
-        "filename": output_path.name,
-        "tracking_workbook_filename": tracking_path.name,
-        "previous_iphone_workbook_filename": reference_path.name,
-    }
-
-
-@app.post("/convert/report-3/upload")
-async def convert_report_3_upload(
-    request: Request,
-    tracking_workbook: UploadFile = File(...),
-    previous_iphone_workbook: UploadFile = File(...),
-) -> dict[str, object]:
-    if not tracking_workbook.filename or not tracking_workbook.filename.lower().endswith(".xlsx"):
-        raise HTTPException(status_code=400, detail="tracking_workbook must be a .xlsx file.")
-    if not previous_iphone_workbook.filename or not previous_iphone_workbook.filename.lower().endswith(".xlsx"):
-        raise HTTPException(status_code=400, detail="previous_iphone_workbook must be a .xlsx file.")
-
-    job_dir = (APP_ROOT / API_WORK_DIR / uuid.uuid4().hex).resolve()
-    job_dir.mkdir(parents=True, exist_ok=True)
-    tracking_path = _job_input_path(job_dir, "daily-tracking", tracking_workbook.filename)
-    reference_path = _job_input_path(job_dir, "iphone-reference", previous_iphone_workbook.filename)
-
-    try:
-        await _save_upload_file(tracking_workbook, tracking_path)
-        await _save_upload_file(previous_iphone_workbook, reference_path)
-        await run_in_threadpool(validate_report_3_inputs, tracking_path, reference_path)
-        output_path = (job_dir / iphone_default_output_path(tracking_path).name).resolve()
-        stage_result = await run_in_threadpool(
-            _run_locked_excel_stage,
-            run_iphone_stage,
-            REPORT_3_EXCEL_TIMEOUT_SECONDS,
-            tracking_path,
-            reference_path,
-            output_path,
-            REPORT_3_EXCEL_TIMEOUT_SECONDS,
-        )
-        result = {"elapsed_seconds": round(stage_result.elapsed_seconds, 3)}
-    except Exception as exc:
-        if not isinstance(exc, InputValidationError):
-            logger.exception("Report 3 upload conversion failed for job %s", job_dir.name)
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    return {
-        "success": True,
-        "message": "Report 3 iPhone workbook generated successfully.",
-        "elapsed_seconds": result["elapsed_seconds"],
-        "filename": output_path.name,
-        "tracking_workbook_filename": tracking_path.name,
-        "previous_iphone_workbook_filename": reference_path.name,
-        "output_file": str(output_path),
-        "download_url": _download_url(request, job_dir.name, output_path.name),
-    }
-
-
 @app.post("/convert/report-4/upload/jobs")
 async def start_report_4_upload_job(
     request: Request,
@@ -2047,3 +1810,13 @@ async def convert_pipeline_upload(
         "refresh_template": refresh_template,
         "ongoing_with_pivot": ongoing_with_pivot,
     }
+
+
+app.include_router(
+    report_3.create_router(
+        frontend_page=frontend_page,
+        job_directory=_api_job_directory,
+        run_locked_excel_stage=_run_locked_excel_stage,
+        run_with_excel_watchdog=_run_with_excel_watchdog,
+    )
+)

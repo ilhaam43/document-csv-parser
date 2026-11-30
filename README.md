@@ -4,6 +4,9 @@ Small Python CLI and Docker image for parsing CSV files, cleaning common formatt
 
 By default, the script reads CSV files from `.\input-today` and writes results to `.\output-today`.
 
+For the web routes, generator entry points, and test layout, see the
+[repository map](docs/project-structure.md).
+
 ## What It Cleans
 
 - Detects CSV encoding and delimiter when not provided.
