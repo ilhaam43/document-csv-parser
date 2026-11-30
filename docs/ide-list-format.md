@@ -22,7 +22,7 @@ python .\generate_ide_tracking.py .\input-ide\IDE-list-2026-11-17.xlsx `
   -o .\output-ide
 ```
 
-`ide_list_format.py` owns the new adapter/writer; `generate_ide_tracking.py`
+`reports/ide/list_format.py` owns the new adapter/writer; `generate_ide_tracking.py`
 dispatches to it. The upload endpoint and isolated IDE worker use the same entry
 point as the CLI. Weekly and Reports 1-3 are not changed.
 
@@ -85,7 +85,7 @@ reference legends are retained; refreshed pivot rows are not hidden.
 
 ### Native Pivot Presentation
 
-`ide_pivot_presentation.py` captures the reference PIVOT cell fonts, sizes,
+`reports/ide/pivot_presentation.py` captures the reference PIVOT cell fonts, sizes,
 number formats, full alignment (including wrap and indent), row heights, and
 hidden-header selections before replacing the cache. It restores styles by
 pivot, row category identity/depth, and measure source/function/calculation.
@@ -174,7 +174,7 @@ creation of a missing rule. Original inputs/manuals are not modified.
 The List adapter now reads source/reference values and column presentation in
 one streaming pass per input. PIVOT styles are read in streaming mode; row
 geometry comes from the worksheet XML rather than loading every ALL ORDER cell
-and deserializing the native PivotCaches. `ide_workbook_package.py` resolves
+and deserializing the native PivotCaches. `reports/ide/workbook_package.py` resolves
 worksheet/table/cache relationships and validates package metadata without
 expanding cache records into Python objects.
 

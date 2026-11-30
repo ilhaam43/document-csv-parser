@@ -232,7 +232,7 @@ collabs-ide/*
 !collabs-ide/.gitkeep
 output-ide/*
 !output-ide/.gitkeep
-IDE/
+/IDE/
 vlookup-yesterday/
 logs/
 generated/weekly/

@@ -386,7 +386,7 @@ def resolve_single_file(path: Path, suffix: str, description: str) -> Path:
 
 
 def resolve_inputs(args: argparse.Namespace) -> InputFiles:
-    from ide_list_format import is_list_export
+    from reports.ide.list_format import is_list_export
 
     raw = resolve_single_file(args.input, ".xlsx", "IDE raw workbook")
     return InputFiles(
@@ -2997,7 +2997,7 @@ def generate_ide_tracking(
     output_path: Path,
     report_date: date,
 ) -> dict[str, object]:
-    from ide_list_format import generate as generate_list, is_list_export
+    from reports.ide.list_format import generate as generate_list, is_list_export
 
     if is_list_export(files.raw):
         return generate_list(files.raw, files.previous, output_path, report_date)

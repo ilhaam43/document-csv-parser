@@ -12,7 +12,7 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
 from report_excel.pivot_layout import normalize_layout_text
-from ide_workbook_package import S, worksheet_part
+from reports.ide.workbook_package import S, worksheet_part
 
 
 @dataclass(frozen=True)
@@ -235,7 +235,7 @@ def validate_centered_header(cell) -> None:
 
 
 def _apply(target, style: CellPresentation) -> None:
-    from ide_list_format import apply_column_alignment
+    from reports.ide.list_format import apply_column_alignment
 
     font = target.Font
     if font.Name != style.font_name:

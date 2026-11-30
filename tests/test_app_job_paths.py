@@ -13,7 +13,7 @@ from openpyxl import Workbook
 
 import app as app_module
 from csv_to_excel import LOOKUP_REQUIRED_HEADERS
-from ide_list_format import REQUIRED as IDE_LIST_REQUIRED_HEADERS
+from reports.ide.list_format import REQUIRED as IDE_LIST_REQUIRED_HEADERS
 from pipeline_stage_runner import StageProcessResult
 from report_web import report_1, report_2, report_3, report_4
 

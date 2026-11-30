@@ -21,6 +21,9 @@
   and Pipeline uploads before Excel starts.
 - `report_excel/` owns shared pivot layout, filters, completion thresholds,
   and the cross-process Excel lock. Import the package paths in new code.
+- `reports/ide/` owns the IDE List format, pivot presentation, and workbook
+  package checks. `generate_ide_tracking.py` remains the IDE CLI and dispatcher;
+  `ide_reference_audit.py` remains the standalone comparison tool.
 - `templates/` and `static/` hold the web forms and browser scripts.
   The `send_report_*_email.py` scripts handle report email separately.
 - `tests/` holds automated checks. `docs/` and `deployment/windows/` hold

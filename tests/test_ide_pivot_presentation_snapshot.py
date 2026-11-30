@@ -3,7 +3,7 @@ from collections import Counter
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ide_pivot_presentation import CellPresentation, PivotPresentation, _row_identity, display_style, header_style, row_role, select_cell_style, style_ranges, validate_centered_header, pivot_row_identity, read_presentation_grid
+from reports.ide.pivot_presentation import CellPresentation, PivotPresentation, _row_identity, display_style, header_style, row_role, select_cell_style, style_ranges, validate_centered_header, pivot_row_identity, read_presentation_grid
 
 
 class PivotPresentationSnapshotTests(unittest.TestCase):
@@ -45,7 +45,7 @@ class PivotPresentationSnapshotTests(unittest.TestCase):
         pivot = SimpleNamespace(Name="Empty", DataBodyRange=SimpleNamespace(
             Rows=SimpleNamespace(Count=1), Columns=SimpleNamespace(Count=2)))
         sheet = SimpleNamespace(Cells=lambda r, c: SimpleNamespace(Value2=None))
-        with patch("ide_pivot_presentation.pivot_row_identity", side_effect=RuntimeError("No RowItems")):
+        with patch("reports.ide.pivot_presentation.pivot_row_identity", side_effect=RuntimeError("No RowItems")):
             self.assertEqual(_row_identity(sheet, pivot, 43, 2), ())
 
     def test_sparse_revenue_uses_the_quote_count_cell_for_row_identity(self):
@@ -53,14 +53,14 @@ class PivotPresentationSnapshotTests(unittest.TestCase):
             Rows=SimpleNamespace(Count=2), Columns=SimpleNamespace(Count=2)))
         sheet = SimpleNamespace(Cells=lambda r, c: SimpleNamespace(Value2=None if c == 2 else 1))
         identity = (("pm", "P"),)
-        with patch("ide_pivot_presentation.pivot_row_identity", side_effect=[RuntimeError("Blank"), identity]):
+        with patch("reports.ide.pivot_presentation.pivot_row_identity", side_effect=[RuntimeError("Blank"), identity]):
             self.assertEqual(_row_identity(sheet, pivot, 10, 2), identity)
 
     def test_unknown_nonempty_row_is_not_silently_treated_as_grand_total(self):
         pivot = SimpleNamespace(Name="Summary", DataBodyRange=SimpleNamespace(
             Rows=SimpleNamespace(Count=2), Columns=SimpleNamespace(Count=1)))
         sheet = SimpleNamespace(Cells=lambda r, c: SimpleNamespace(Value2=1))
-        with patch("ide_pivot_presentation.pivot_row_identity", side_effect=RuntimeError("Unexpected")), \
+        with patch("reports.ide.pivot_presentation.pivot_row_identity", side_effect=RuntimeError("Unexpected")), \
              self.assertRaisesRegex(RuntimeError, "Cannot identify"):
             _row_identity(sheet, pivot, 10, 2)
 
@@ -145,13 +145,13 @@ class PivotPresentationSnapshotTests(unittest.TestCase):
         pivot = SimpleNamespace(Name="P")
         cell = SimpleNamespace()
         identity = (("pm", "P"),)
-        with patch("ide_pivot_presentation.pivot_row_identity", return_value=identity):
+        with patch("reports.ide.pivot_presentation.pivot_row_identity", return_value=identity):
             self.assertEqual(_row_identity(None, pivot, 3, 2, data_columns=1, data_rows=2,
                                            cell_at=lambda row, column: cell), identity)
 
     def test_streamed_styles_keep_empty_styled_cells_and_explicit_row_geometry(self):
         from tests.test_ide_workbook_package import package
-        from ide_workbook_package import S
+        from reports.ide.workbook_package import S
         from xml.etree import ElementTree as ET
         alignment = SimpleNamespace(horizontal="center", vertical="top", wrapText=False,
                                     shrinkToFit=False, indent=0, textRotation=0)
@@ -174,8 +174,8 @@ class PivotPresentationSnapshotTests(unittest.TestCase):
             ET.SubElement(root, S+"sheetFormatPr", defaultRowHeight="19.5")
             rows = ET.SubElement(root, S+"sheetData")
             ET.SubElement(rows, S+"row", r="2", ht="30", hidden="1")
-        with package(alter) as archive, patch("ide_pivot_presentation.ZipFile", return_value=archive), \
-                patch("ide_pivot_presentation.load_workbook", return_value=Book()) as read:
+        with package(alter) as archive, patch("reports.ide.pivot_presentation.ZipFile", return_value=archive), \
+                patch("reports.ide.pivot_presentation.load_workbook", return_value=Book()) as read:
             grid, rows = read_presentation_grid("reference.xlsx")
         self.assertEqual(set(grid), {(1, 1), (3, 2)})
         self.assertEqual(grid[3, 2].number_format, "0.00%")

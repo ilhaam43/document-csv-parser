@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from ide_list_format import (
+from reports.ide.list_format import (
     PROGRESS_BAR_COLOR, capture_progress_bar, restore_progress_bar, validate_progress_bar,
 )
 

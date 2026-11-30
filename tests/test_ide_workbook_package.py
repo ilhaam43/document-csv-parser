@@ -5,8 +5,8 @@ from unittest.mock import patch
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
-from ide_list_format import read_records, validate_progress_bar
-from ide_workbook_package import S, R, conditional_formats, relationship_parts, worksheet_part, validate_table_and_caches
+from reports.ide.list_format import read_records, validate_progress_bar
+from reports.ide.workbook_package import S, R, conditional_formats, relationship_parts, worksheet_part, validate_table_and_caches
 
 
 P = "{http://schemas.openxmlformats.org/package/2006/relationships}"
@@ -153,7 +153,7 @@ class IdePackageTests(unittest.TestCase):
             records.extend(expected)
             return styles
         presentations = {}
-        with patch("ide_list_format.read_column_presentations", side_effect=read) as reader:
+        with patch("reports.ide.list_format.read_column_presentations", side_effect=read) as reader:
             self.assertEqual(read_records("raw.xlsx", "List", presentations=presentations), expected)
             reader.assert_called_once()
         self.assertEqual(presentations, styles)

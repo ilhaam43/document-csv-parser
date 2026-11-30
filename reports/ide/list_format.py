@@ -23,9 +23,9 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 from openpyxl.styles.numbers import BUILTIN_FORMATS
 
-from ide_pivot_presentation import pivot_row_identity
+from reports.ide.pivot_presentation import pivot_row_identity
 from report_excel.pivot_filters import is_dynamic_target_header
-from ide_workbook_package import conditional_formats, validate_table_and_caches, worksheet_part
+from reports.ide.workbook_package import conditional_formats, validate_table_and_caches, worksheet_part
 
 
 LOGGER = logging.getLogger(__name__)
@@ -515,7 +515,7 @@ def _write_native(path: Path, frame: pd.DataFrame, report_date: date, *, raw_pat
         update_pivot_period_titles, target_header, normalize_pivot_percentage_borders,
     )
     from report_excel.pivot_layout import resize_dynamic_pivot_section_banners
-    from ide_pivot_presentation import read_presentation_grid, capture_presentation, restore_presentation
+    from reports.ide.pivot_presentation import read_presentation_grid, capture_presentation, restore_presentation
 
     stage_start = perf_counter()
 
@@ -751,7 +751,7 @@ def validate_saved(path: Path, frame: pd.DataFrame, pivot_count: int) -> dict:
                 raise RuntimeError(f"Saved IDE List mismatch at {get_column_letter(frame.columns.get_loc(name)+1)}{index} ({name}): {actual!r} != {value!r}")
     book = load_workbook(path, read_only=True, data_only=True)
     try:
-        from ide_pivot_presentation import validate_centered_header
+        from reports.ide.pivot_presentation import validate_centered_header
 
         for cell in book["ALL ORDER"][1][:len(frame.columns)]:
             validate_centered_header(cell)

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from generate_ide_tracking import InputFiles, determine_report_date, generate_ide_tracking, target_header
-from ide_list_format import (
+from reports.ide.list_format import (
     REQUIRED, ColumnPresentation, apply_column_alignment, build_rows, column_presentations,
     generate, is_list_export, normalize_status, presentation_key, read_column_presentations,
     read_records, target_bucket, fit_unwrapped_text_columns,
@@ -68,7 +68,7 @@ class IdeListPercentageTests(unittest.TestCase):
         sheet = SimpleNamespace(PivotTables=lambda name=None: phase if name else [summary, phase],
                                 Cells=lambda row, column: output)
         with patch("generate_ide_tracking.restore_pivot_percentage_blocks"), \
-             patch("ide_list_format.pivot_row_identity", side_effect=lambda cell, **kwargs: cell.identity):
+             patch("reports.ide.list_format.pivot_row_identity", side_effect=lambda cell, **kwargs: cell.identity):
             _restore_percentages(sheet, None, [SimpleNamespace(pivot_name=phase.Name)])
         self.assertEqual(output.Formula, "=IF($C$42=0,0,($H$48+$G$48)/$C$42)")
         self.assertEqual(output.NumberFormat, "0.00%")
@@ -175,11 +175,11 @@ class IdeListRulesTests(unittest.TestCase):
     def test_iso_filename_and_dispatch_without_collabs(self):
         self.assertEqual(determine_report_date(None, Path("IDE-list-2026-11-17.xlsx")), date(2026, 11, 17))
         files = InputFiles(Path("raw.xlsx"), Path("reference.xlsx"))
-        with patch("ide_list_format.is_list_export", return_value=True), \
-             patch("ide_list_format.generate", return_value={"format_profile": "ide-list"}) as generate:
+        with patch("reports.ide.list_format.is_list_export", return_value=True), \
+             patch("reports.ide.list_format.generate", return_value={"format_profile": "ide-list"}) as generate:
             self.assertEqual(generate_ide_tracking(files, Path("output.xlsx"), date(2026, 11, 17))["format_profile"], "ide-list")
             generate.assert_called_once()
-        with patch("ide_list_format.is_list_export", return_value=False), \
+        with patch("reports.ide.list_format.is_list_export", return_value=False), \
              self.assertRaisesRegex(ValueError, "requires.*CSV"):
             generate_ide_tracking(files, Path("output.xlsx"), date(2026, 11, 17))
 
@@ -192,7 +192,7 @@ class IdeListRulesTests(unittest.TestCase):
                 return sheet
             def close(self):
                 pass
-        with patch("ide_list_format.load_workbook", side_effect=lambda *a, **k: Book()):
+        with patch("reports.ide.list_format.load_workbook", side_effect=lambda *a, **k: Book()):
             self.assertTrue(is_list_export(Path("renamed.xlsx")))
             self.assertEqual(read_records(Path("renamed.xlsx"), "List"), [row])
 
@@ -202,8 +202,8 @@ class IdeListRulesTests(unittest.TestCase):
             reference, output = root / "reference.xlsx", root / "output.xlsx"
             reference.write_bytes(b"template")
             output.write_bytes(b"existing-output")
-            with patch("ide_list_format.read_records", side_effect=[[self.raw()], [self.reference()]]), \
-                 patch("ide_list_format._write_native", side_effect=RuntimeError("native refresh failed")), \
+            with patch("reports.ide.list_format.read_records", side_effect=[[self.raw()], [self.reference()]]), \
+                 patch("reports.ide.list_format._write_native", side_effect=RuntimeError("native refresh failed")), \
                  self.assertRaisesRegex(RuntimeError, "native refresh failed"):
                 generate(root / "raw.xlsx", reference, output, date(2026, 11, 17))
             self.assertEqual(output.read_bytes(), b"existing-output")
@@ -225,7 +225,7 @@ class IdeListPresentationTests(unittest.TestCase):
             def close(self):
                 pass
 
-        with patch("ide_list_format.load_workbook", return_value=Book({"List": sheet})):
+        with patch("reports.ide.list_format.load_workbook", return_value=Book({"List": sheet})):
             source = read_column_presentations(Path("raw.xlsx"), "List")
         self.assertEqual(set(source), {"progress"})
 
@@ -277,7 +277,7 @@ class IdeListPresentationTests(unittest.TestCase):
                 return sheet
             def close(self):
                 pass
-        with patch("ide_list_format.load_workbook", return_value=Book()):
+        with patch("reports.ide.list_format.load_workbook", return_value=Book()):
             model = read_column_presentations(Path("reference.xlsx"), "ALL ORDER")["progress"]
         self.assertEqual(model.number_format, "0.0%")
 

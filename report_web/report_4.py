@@ -189,7 +189,7 @@ def create_router(
             if collabs_path is not None:
                 await save_upload_file(collabs_csv, collabs_path)
             if collabs_path is None:
-                from ide_list_format import is_list_export
+                from reports.ide.list_format import is_list_export
 
                 if not is_list_export(raw_path):
                     raise ValueError("Legacy IDE Dashboard requires the Collabs OTC/MRC CSV. IDE List exports do not.")
