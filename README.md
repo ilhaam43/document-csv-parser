@@ -32,6 +32,9 @@ server, or [Docker and Portable API](docs/docker.md) for the non-COM workflow.
 
 ## Development
 
+After installing `requirements-dev.txt` in the virtual environment, run
+`python -m unittest discover -s tests`.
+
 See the [repository map](docs/project-structure.md) for entry points,
 code ownership, and verification. [AGENTS.md](AGENTS.md) records the guardrails
 for maintaining report behavior.

@@ -47,7 +47,9 @@ def excel_process_lock(timeout_seconds: int):
                     acquired = True
                 except OSError:
                     if time.monotonic() >= deadline:
-                        raise TimeoutError("Timed out waiting for another Excel automation job to finish.")
+                        raise TimeoutError(
+                            "Timed out waiting for another Excel automation job to finish."
+                        )
                     time.sleep(0.5)
         else:
             import fcntl
@@ -58,7 +60,9 @@ def excel_process_lock(timeout_seconds: int):
                     acquired = True
                 except BlockingIOError:
                     if time.monotonic() >= deadline:
-                        raise TimeoutError("Timed out waiting for another Excel automation job to finish.")
+                        raise TimeoutError(
+                            "Timed out waiting for another Excel automation job to finish."
+                        )
                     time.sleep(0.5)
 
         LOCK_STATE.depth = 1

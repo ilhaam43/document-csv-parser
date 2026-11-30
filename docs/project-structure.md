@@ -51,12 +51,20 @@ and generated files outside version control.
 
 ## Refactor Checks
 
-Run the suite from the repository root after installing `requirements.txt`
-and the HTTP test dependency `httpx`:
+From the repository root, activate the project's virtual environment, install
+the development dependencies, then run the same checks as CI:
 
 ```powershell
+python -m pip install -r requirements-dev.txt
+python -m ruff check report_web report_excel reports
+python -m ruff format --check report_web report_excel reports
 python -m unittest discover -s tests
 ```
+
+Ruff covers the maintained packages above; the existing standalone generators
+and Weekly have not been reformatted. GitHub Actions also builds the Docker
+image and checks that it can import `app:app`. Hosted tests do not install
+Microsoft Excel and do not replace native workbook verification.
 
 For route changes, test valid and invalid uploads, job status, and download.
 For Reports 1 through 3, check the affected stage in the Daily Pipeline as

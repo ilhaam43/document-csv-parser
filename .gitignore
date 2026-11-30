@@ -224,6 +224,15 @@ input-today/
 output-today/
 output-outgoing/
 output-iphone/
+/input-pipeline/**
+!/input-pipeline/**/
+!/input-pipeline/**/.gitkeep
+/reference-pipeline/**
+!/reference-pipeline/**/
+!/reference-pipeline/**/.gitkeep
+/output-pipeline/*
+!/output-pipeline/.gitkeep
+/screenshots/
 input-ide/*
 !input-ide/.gitkeep
 vlookup-ide/*

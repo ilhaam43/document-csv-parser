@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import date
 from openpyxl.utils import get_column_letter
 
@@ -21,7 +22,7 @@ from report_excel.completion_thresholds import (
 EXCEL_MAX_ROW = 1_048_576
 DAILY_TABLE_BODY_ALIGNMENTS = {
     header: (-4108, -4108)
-    for header in ('RFS Commmit', 'Aging Of RFS', 'STATUS ORDER', 'Survey Date')
+    for header in ("RFS Commmit", "Aging Of RFS", "STATUS ORDER", "Survey Date")
 }
 PERCENTAGE_COMPLETION_HEADER = "Percentage of Completion (SO Complete, Cancel & Change Target)"
 COMPLETION_SECTION_MARKERS = (
@@ -42,7 +43,7 @@ def normalize_layout_text(value: object) -> str:
 
 
 def _alignment_key(value: object) -> str:
-    return ' '.join(str(value).replace('\ufeff', '').split()).casefold()
+    return " ".join(str(value).replace("\ufeff", "").split()).casefold()
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,7 @@ class PivotAlignmentModel:
     header_default: tuple[int, int]
     data_columns: dict[tuple, tuple[int, int]]
     data_defaults: dict[tuple, tuple[int, int]]
-    empty_header_positions: dict[int, tuple[int, int]] = field(default_factory=dict)
+    empty_header_positions: dict[int, tuple[int, int]] = dataclass_field(default_factory=dict)
 
 
 def pivot_data_column_key(cell) -> tuple:
@@ -59,10 +60,13 @@ def pivot_data_column_key(cell) -> tuple:
     field = pivot_cell.DataField
     source = (_alignment_key(field.SourceName), int(field.Function))
     items = pivot_cell.ColumnItems
-    return (*source, tuple(
-        (_alignment_key(items(i).Parent.SourceName), str(items(i).Name))
-        for i in range(1, int(items.Count) + 1)
-    ))
+    return (
+        *source,
+        tuple(
+            (_alignment_key(items(i).Parent.SourceName), str(items(i).Name))
+            for i in range(1, int(items.Count) + 1)
+        ),
+    )
 
 
 def _cell_alignment(cell) -> tuple[int, int]:
@@ -74,7 +78,7 @@ def _data_column_key_or_none(cell) -> tuple | None:
         return pivot_data_column_key(cell)
     except Exception:
         # Excel exposes a blank total cell without DataField on a zero-record pivot.
-        if cell.Value2 not in (None, ''):
+        if cell.Value2 not in (None, ""):
             raise
         return None
 
@@ -83,7 +87,7 @@ def capture_pivot_alignments(worksheet) -> dict[str, PivotAlignmentModel]:
     models = {}
     for pivot in worksheet.PivotTables():
         body = pivot.DataBodyRange
-        fields = list(getattr(pivot, 'DataFields', ())) if body is None else []
+        fields = list(getattr(pivot, "DataFields", ())) if body is None else []
         if body is None and not fields:
             continue
         region = pivot.TableRange1
@@ -95,7 +99,9 @@ def capture_pivot_alignments(worksheet) -> dict[str, PivotAlignmentModel]:
                 cell = worksheet.Cells(row, column)
                 if isinstance(cell.Value2, str) and cell.Value2:
                     headers[_alignment_key(cell.Value2)] = _cell_alignment(cell)
-        header_column = int(body.Column) if body is not None else int(region.Column + region.Columns.Count - 1)
+        header_column = (
+            int(body.Column) if body is not None else int(region.Column + region.Columns.Count - 1)
+        )
         leaf_header = worksheet.Cells(header_end - 1, header_column)
         data_columns, data_defaults = {}, {}
         if body is None:
@@ -116,21 +122,35 @@ def capture_pivot_alignments(worksheet) -> dict[str, PivotAlignmentModel]:
                     data_defaults.setdefault(key[:2], alignment)
             if len(empty_alignments) == 1:
                 for field in pivot.DataFields:
-                    data_defaults.setdefault((_alignment_key(field.SourceName), int(field.Function)), next(iter(empty_alignments)))
+                    data_defaults.setdefault(
+                        (_alignment_key(field.SourceName), int(field.Function)),
+                        next(iter(empty_alignments)),
+                    )
         positions = {}
         if not data_columns:
             right = int(region.Column + region.Columns.Count - 1)
-            positions = {column - int(region.Column): _cell_alignment(worksheet.Cells(header_end - 1, column))
-                         for column in range(int(region.Column), right + 1)}
+            positions = {
+                column - int(region.Column): _cell_alignment(
+                    worksheet.Cells(header_end - 1, column)
+                )
+                for column in range(int(region.Column), right + 1)
+            }
         models[str(pivot.Name)] = PivotAlignmentModel(
-            headers, _cell_alignment(leaf_header), data_columns, data_defaults, positions,
+            headers,
+            _cell_alignment(leaf_header),
+            data_columns,
+            data_defaults,
+            positions,
         )
     return models
 
 
 def restore_pivot_alignments(
-    worksheet, models: dict[str, PivotAlignmentModel], *,
-    preserve_new_header_horizontal: bool = False, native_row_headers: Iterable[str] = (),
+    worksheet,
+    models: dict[str, PivotAlignmentModel],
+    *,
+    preserve_new_header_horizontal: bool = False,
+    native_row_headers: Iterable[str] = (),
 ) -> None:
     """Restore reference alignment without assuming fixed phase columns or row positions."""
     for pivot in worksheet.PivotTables():
@@ -140,14 +160,25 @@ def restore_pivot_alignments(
         body = pivot.DataBodyRange
         region = pivot.TableRange1
         row_header = pivot.RowRange if str(pivot.Name) in native_row_headers else None
-        header_end = int(body.Row) if body is not None else max(
-            int(region.Row) + 1, int(region.Row + region.Rows.Count - 1),
+        header_end = (
+            int(body.Row)
+            if body is not None
+            else max(
+                int(region.Row) + 1,
+                int(region.Row + region.Rows.Count - 1),
+            )
         )
         for row in range(int(region.Row), header_end):
             for column in range(int(region.Column), int(region.Column + region.Columns.Count)):
                 cell = worksheet.Cells(row, column)
                 if isinstance(cell.Value2, str) and cell.Value2:
-                    if row_header is not None and row == int(row_header.Row) and int(row_header.Column) <= column < int(row_header.Column + row_header.Columns.Count):
+                    if (
+                        row_header is not None
+                        and row == int(row_header.Row)
+                        and int(row_header.Column)
+                        <= column
+                        < int(row_header.Column + row_header.Columns.Count)
+                    ):
                         continue
                     alignment = model.headers.get(_alignment_key(cell.Value2))
                     if alignment is None and model.empty_header_positions:
@@ -158,7 +189,9 @@ def restore_pivot_alignments(
                             alignment = next(iter(defaults)) if len(defaults) == 1 else None
                     if alignment is None and preserve_new_header_horizontal:
                         alignment = (int(cell.HorizontalAlignment), model.header_default[1])
-                    cell.HorizontalAlignment, cell.VerticalAlignment = alignment or model.header_default
+                    cell.HorizontalAlignment, cell.VerticalAlignment = (
+                        alignment or model.header_default
+                    )
         if body is not None:
             for column in range(1, int(body.Columns.Count) + 1):
                 key = _data_column_key_or_none(body.Cells(1, column))
@@ -172,7 +205,9 @@ def restore_pivot_alignments(
                     target.HorizontalAlignment, target.VerticalAlignment = alignment
 
 
-def align_table_body_columns(worksheet, alignments: dict[str, tuple[int, int]] | None = None) -> int:
+def align_table_body_columns(
+    worksheet, alignments: dict[str, tuple[int, int]] | None = None
+) -> int:
     """Apply explicit column presentation rules only within the populated Excel table."""
     if not worksheet.ListObjects.Count:
         return 0
@@ -180,8 +215,12 @@ def align_table_body_columns(worksheet, alignments: dict[str, tuple[int, int]] |
     body = table.DataBodyRange
     if body is None:
         return 0
-    rules = {normalize_layout_text(header): alignment
-             for header, alignment in (DAILY_TABLE_BODY_ALIGNMENTS if alignments is None else alignments).items()}
+    rules = {
+        normalize_layout_text(header): alignment
+        for header, alignment in (
+            DAILY_TABLE_BODY_ALIGNMENTS if alignments is None else alignments
+        ).items()
+    }
     headers = table.HeaderRowRange.Value2[0]
     changed = 0
     for column, header in enumerate(headers, 1):
@@ -196,10 +235,12 @@ def align_table_body_columns(worksheet, alignments: dict[str, tuple[int, int]] |
 def pivot_row_identity(cell) -> tuple[tuple[str, str], ...]:
     """Identify a pivot row by categories and subtotal depth, not its position."""
     items = cell.PivotCell.RowItems
-    return tuple(sorted(
-        (normalize_layout_text(items(i).Parent.SourceName), str(items(i).Name))
-        for i in range(1, int(items.Count) + 1)
-    ))
+    return tuple(
+        sorted(
+            (normalize_layout_text(items(i).Parent.SourceName), str(items(i).Name))
+            for i in range(1, int(items.Count) + 1)
+        )
+    )
 
 
 def completion_denominator_references(pivot_table) -> dict[tuple, str]:
@@ -219,14 +260,16 @@ def completion_denominator_references(pivot_table) -> dict[tuple, str]:
         cell = body.Cells(row, count_column)
         identity = pivot_row_identity(cell)
         if identity in references:
-            raise RuntimeError(f"PivotTable '{pivot_table.Name}' has duplicate summary row {identity!r}.")
+            raise RuntimeError(
+                f"PivotTable '{pivot_table.Name}' has duplicate summary row {identity!r}."
+            )
         references[identity] = f"{get_column_letter(int(cell.Column))}{int(cell.Row)}"
     return references
 
 
 def completion_percentage_formula(numerator_cells: list[str], denominator_cell: str) -> str:
     numerator = "+".join(numerator_cells) or "0"
-    return f'=IF({denominator_cell}=0,0,({numerator})/{denominator_cell})'
+    return f"=IF({denominator_cell}=0,0,({numerator})/{denominator_cell})"
 
 
 def restore_dashboard_pivot_presentation(pivot_sheet, column_widths: dict[int, float]) -> None:
@@ -245,14 +288,22 @@ def completion_summary_pivot(pivot_sheet, phase_pivot):
     for candidate in pivot_sheet.PivotTables():
         if int(candidate.TableRange1.Column) >= int(phase_pivot.TableRange1.Column):
             continue
-        if {normalize_layout_text(field.SourceName) for field in candidate.RowFields} != expected_fields:
+        if {
+            normalize_layout_text(field.SourceName) for field in candidate.RowFields
+        } != expected_fields:
             continue
-        if not any(normalize_layout_text(f.SourceName) == "quo" and int(f.Function) == -4112 for f in candidate.DataFields):
+        if not any(
+            normalize_layout_text(f.SourceName) == "quo" and int(f.Function) == -4112
+            for f in candidate.DataFields
+        ):
             continue
         candidates.append(candidate)
     if not candidates:
         raise RuntimeError(f"PivotTable '{phase_pivot.Name}' has no adjacent quote-count summary.")
-    return min(candidates, key=lambda candidate: abs(int(candidate.RowRange.Row) - int(phase_pivot.RowRange.Row)))
+    return min(
+        candidates,
+        key=lambda candidate: abs(int(candidate.RowRange.Row) - int(phase_pivot.RowRange.Row)),
+    )
 
 
 def align_pivot_row_order(summary_pivot, phase_pivot) -> int:
@@ -281,7 +332,9 @@ def align_pivot_row_order(summary_pivot, phase_pivot) -> int:
         for position, name in enumerate(names, 1):
             by_name[name].Position = position
         if [str(item.Name) for item in visible_items(field)] != names:
-            raise RuntimeError(f"Could not align row order for PivotTable '{phase_pivot.Name}', field '{field.Name}'.")
+            raise RuntimeError(
+                f"Could not align row order for PivotTable '{phase_pivot.Name}', field '{field.Name}'."
+            )
         changed += 1
     if changed:
         phase_pivot.Update()
@@ -314,15 +367,9 @@ def completion_section_modes(
             row_values = (row_values,)
         for value in row_values:
             normalized = normalize_layout_text(value)
-            if not normalized or not any(
-                marker in normalized for marker in normalized_markers
-            ):
+            if not normalized or not any(marker in normalized for marker in normalized_markers):
                 continue
-            mode = (
-                TARGET_AFTER_MODE
-                if "targetafter" in normalized
-                else WEEKLY_MODE
-            )
+            mode = TARGET_AFTER_MODE if "targetafter" in normalized else WEEKLY_MODE
             if mode == TARGET_AFTER_MODE or row_index not in modes_by_row:
                 modes_by_row[row_index] = mode
     return sorted(modes_by_row.items())
@@ -336,9 +383,7 @@ def completion_mode_for_row(
     if fallback == TARGET_AFTER_MODE:
         return TARGET_AFTER_MODE
     preceding_modes = [
-        (section_row, mode)
-        for section_row, mode in section_modes
-        if section_row <= row_number
+        (section_row, mode) for section_row, mode in section_modes if section_row <= row_number
     ]
     if not preceding_modes:
         return fallback
@@ -533,7 +578,10 @@ def align_completion_threshold_legends(
             pivot_sheet.Cells(header_row + 1, header_col),
             pivot_sheet.Cells(end_row, header_col),
         )
-        if apply_completion_icon_thresholds(percentage_range, thresholds, create_if_missing=True) == 0:
+        if (
+            apply_completion_icon_thresholds(percentage_range, thresholds, create_if_missing=True)
+            == 0
+        ):
             raise RuntimeError(
                 "No traffic-light icon rule found for percentage block "
                 f"{pivot_sheet.Cells(header_row, header_col).Address}."
@@ -564,30 +612,22 @@ def section_banner_end_columns(
             EXCEL_MAX_ROW + 1,
         )
         next_title_col = min(
-            (
-                column
-                for row, column in titles
-                if row == title_row and column > title_col
-            ),
+            (column for row, column in titles if row == title_row and column > title_col),
             default=None,
         )
 
         def belongs_to_horizontal_section(column: int) -> bool:
-            return column >= title_col and (
-                next_title_col is None or column < next_title_col
-            )
+            return column >= title_col and (next_title_col is None or column < next_title_col)
 
         candidate_columns = [
             end_col
             for pivot_row, start_col, end_col in pivot_ranges
-            if title_row < pivot_row < next_title_row
-            and belongs_to_horizontal_section(start_col)
+            if title_row < pivot_row < next_title_row and belongs_to_horizontal_section(start_col)
         ]
         candidate_columns.extend(
             column
             for header_row, column in side_headers
-            if title_row < header_row < next_title_row
-            and belongs_to_horizontal_section(column)
+            if title_row < header_row < next_title_row and belongs_to_horizontal_section(column)
         )
         if candidate_columns:
             boundaries[(title_row, title_col)] = max(candidate_columns)
@@ -601,8 +641,7 @@ def update_dynamic_pivot_section_titles(
 ) -> int:
     """Replace month-bearing section titles without relying on fixed rows."""
     normalized_replacements = {
-        normalize_layout_text(marker): value
-        for marker, value in replacements.items()
+        normalize_layout_text(marker): value for marker, value in replacements.items()
     }
     try:
         used_range = pivot_sheet.UsedRange
@@ -676,9 +715,13 @@ def resize_dynamic_pivot_section_banners(
             row_values = (row_values,)
         for column_offset, raw_value in enumerate(row_values, start=used_range.Column):
             normalized_value = normalize_layout_text(raw_value)
-            if normalized_value and any(marker in normalized_value for marker in normalized_title_markers):
+            if normalized_value and any(
+                marker in normalized_value for marker in normalized_title_markers
+            ):
                 titles.append((row_offset, column_offset))
-            if normalized_value and any(marker in normalized_value for marker in normalized_side_markers):
+            if normalized_value and any(
+                marker in normalized_value for marker in normalized_side_markers
+            ):
                 side_headers.append((row_offset, column_offset))
 
     if not titles:

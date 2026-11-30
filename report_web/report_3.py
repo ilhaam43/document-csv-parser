@@ -15,7 +15,13 @@ from daily_input_validation import InputValidationError, validate_report_3_input
 from generate_iphone_tracking import default_output_path as iphone_default_output_path
 from pipeline_stage_runner import StageProcessResult, run_iphone_stage
 
-from .common import download_url, job_input_path, normalize_upload_job_id, now_seconds, save_upload_file
+from .common import (
+    download_url,
+    job_input_path,
+    normalize_upload_job_id,
+    now_seconds,
+    save_upload_file,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -133,10 +139,17 @@ def create_router(
         previous_iphone_workbook: UploadFile = File(...),
         job_id: str | None = Form(default=None),
     ) -> dict[str, object]:
-        if not tracking_workbook.filename or not tracking_workbook.filename.lower().endswith(".xlsx"):
+        if not tracking_workbook.filename or not tracking_workbook.filename.lower().endswith(
+            ".xlsx"
+        ):
             raise HTTPException(status_code=400, detail="tracking_workbook must be a .xlsx file.")
-        if not previous_iphone_workbook.filename or not previous_iphone_workbook.filename.lower().endswith(".xlsx"):
-            raise HTTPException(status_code=400, detail="previous_iphone_workbook must be a .xlsx file.")
+        if (
+            not previous_iphone_workbook.filename
+            or not previous_iphone_workbook.filename.lower().endswith(".xlsx")
+        ):
+            raise HTTPException(
+                status_code=400, detail="previous_iphone_workbook must be a .xlsx file."
+            )
 
         job_id = normalize_upload_job_id(job_id)
         with REPORT_3_JOBS_LOCK:
@@ -151,7 +164,9 @@ def create_router(
         job_dir = job_directory(job_id)
         job_dir.mkdir(parents=True, exist_ok=True)
         tracking_path = job_input_path(job_dir, "daily-tracking", tracking_workbook.filename)
-        reference_path = job_input_path(job_dir, "iphone-reference", previous_iphone_workbook.filename)
+        reference_path = job_input_path(
+            job_dir, "iphone-reference", previous_iphone_workbook.filename
+        )
 
         try:
             await save_upload_file(tracking_workbook, tracking_path)
@@ -170,13 +185,15 @@ def create_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         with REPORT_3_JOBS_LOCK:
-            REPORT_3_JOBS[job_id].update({
-                "status": "queued",
-                "updated_at": now_seconds(),
-                "tracking_workbook_filename": tracking_path.name,
-                "previous_iphone_workbook_filename": reference_path.name,
-                "filename": output_path.name,
-            })
+            REPORT_3_JOBS[job_id].update(
+                {
+                    "status": "queued",
+                    "updated_at": now_seconds(),
+                    "tracking_workbook_filename": tracking_path.name,
+                    "previous_iphone_workbook_filename": reference_path.name,
+                    "filename": output_path.name,
+                }
+            )
 
         REPORT_3_EXECUTOR.submit(
             _run_report_3_upload_job,
@@ -197,22 +214,30 @@ def create_router(
             "previous_iphone_workbook_filename": reference_path.name,
         }
 
-
     @router.post("/convert/report-3/upload")
     async def convert_report_3_upload(
         request: Request,
         tracking_workbook: UploadFile = File(...),
         previous_iphone_workbook: UploadFile = File(...),
     ) -> dict[str, object]:
-        if not tracking_workbook.filename or not tracking_workbook.filename.lower().endswith(".xlsx"):
+        if not tracking_workbook.filename or not tracking_workbook.filename.lower().endswith(
+            ".xlsx"
+        ):
             raise HTTPException(status_code=400, detail="tracking_workbook must be a .xlsx file.")
-        if not previous_iphone_workbook.filename or not previous_iphone_workbook.filename.lower().endswith(".xlsx"):
-            raise HTTPException(status_code=400, detail="previous_iphone_workbook must be a .xlsx file.")
+        if (
+            not previous_iphone_workbook.filename
+            or not previous_iphone_workbook.filename.lower().endswith(".xlsx")
+        ):
+            raise HTTPException(
+                status_code=400, detail="previous_iphone_workbook must be a .xlsx file."
+            )
 
         job_dir = job_directory(uuid.uuid4().hex)
         job_dir.mkdir(parents=True, exist_ok=True)
         tracking_path = job_input_path(job_dir, "daily-tracking", tracking_workbook.filename)
-        reference_path = job_input_path(job_dir, "iphone-reference", previous_iphone_workbook.filename)
+        reference_path = job_input_path(
+            job_dir, "iphone-reference", previous_iphone_workbook.filename
+        )
 
         try:
             await save_upload_file(tracking_workbook, tracking_path)

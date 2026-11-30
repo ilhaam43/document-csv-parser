@@ -26,7 +26,13 @@ from csv_to_excel import (
 )
 from pipeline_stage_runner import StageProcessResult, run_daily_stage
 
-from .common import download_url, job_input_path, normalize_upload_job_id, now_seconds, save_upload_file
+from .common import (
+    download_url,
+    job_input_path,
+    normalize_upload_job_id,
+    now_seconds,
+    save_upload_file,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -118,7 +124,10 @@ def create_router(
                     if request.combine:
                         output_files = [resolved_output]
                     else:
-                        output_files = [resolved_output / output_filename_from_csv_path(csv_path) for csv_path in csv_files]
+                        output_files = [
+                            resolved_output / output_filename_from_csv_path(csv_path)
+                            for csv_path in csv_files
+                        ]
         elapsed_seconds = time.perf_counter() - started
 
         return {
@@ -130,7 +139,6 @@ def create_router(
             "stderr": stderr.getvalue().strip(),
             "refresh_template": request.refresh_template,
         }
-
 
     def _run_report_1_upload_job(
         job_id: str,
@@ -229,7 +237,6 @@ def create_router(
             logger.exception("Path conversion failed for input %s", input_path)
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-
     @router.post("/convert/upload/jobs")
     async def start_report_1_upload_job(
         request: Request,
@@ -247,8 +254,13 @@ def create_router(
     ) -> dict[str, object]:
         if not raw_data.filename or not raw_data.filename.lower().endswith(".csv"):
             raise HTTPException(status_code=400, detail="raw_data must be a .csv file.")
-        if not yesterday_cleaned_data.filename or not yesterday_cleaned_data.filename.lower().endswith(".xlsx"):
-            raise HTTPException(status_code=400, detail="yesterday_cleaned_data must be a .xlsx file.")
+        if (
+            not yesterday_cleaned_data.filename
+            or not yesterday_cleaned_data.filename.lower().endswith(".xlsx")
+        ):
+            raise HTTPException(
+                status_code=400, detail="yesterday_cleaned_data must be a .xlsx file."
+            )
 
         job_id = normalize_upload_job_id(job_id)
         with REPORT_1_JOBS_LOCK:
@@ -263,7 +275,9 @@ def create_router(
         job_dir = job_directory(job_id)
         job_dir.mkdir(parents=True, exist_ok=True)
         input_path = job_input_path(job_dir, "raw-data", raw_data.filename)
-        lookup_workbook_path = job_input_path(job_dir, "daily-reference", yesterday_cleaned_data.filename)
+        lookup_workbook_path = job_input_path(
+            job_dir, "daily-reference", yesterday_cleaned_data.filename
+        )
         output_filename = output_filename_from_csv_path(input_path)
         output_path = (job_dir / output_filename).resolve()
 
@@ -294,14 +308,16 @@ def create_router(
         )
 
         with REPORT_1_JOBS_LOCK:
-            REPORT_1_JOBS[job_id].update({
-                "status": "queued",
-                "updated_at": now_seconds(),
-                "raw_data_filename": input_path.name,
-                "yesterday_cleaned_data_filename": lookup_workbook_path.name,
-                "filename": output_path.name,
-                "refresh_template": refresh_template,
-            })
+            REPORT_1_JOBS[job_id].update(
+                {
+                    "status": "queued",
+                    "updated_at": now_seconds(),
+                    "raw_data_filename": input_path.name,
+                    "yesterday_cleaned_data_filename": lookup_workbook_path.name,
+                    "filename": output_path.name,
+                    "refresh_template": refresh_template,
+                }
+            )
 
         REPORT_1_EXECUTOR.submit(
             _run_report_1_upload_job,
@@ -324,7 +340,6 @@ def create_router(
             "refresh_template": refresh_template,
         }
 
-
     @router.post("/convert/upload")
     async def convert_upload(
         request: Request,
@@ -341,13 +356,20 @@ def create_router(
     ) -> dict[str, object]:
         if not raw_data.filename or not raw_data.filename.lower().endswith(".csv"):
             raise HTTPException(status_code=400, detail="raw_data must be a .csv file.")
-        if not yesterday_cleaned_data.filename or not yesterday_cleaned_data.filename.lower().endswith(".xlsx"):
-            raise HTTPException(status_code=400, detail="yesterday_cleaned_data must be a .xlsx file.")
+        if (
+            not yesterday_cleaned_data.filename
+            or not yesterday_cleaned_data.filename.lower().endswith(".xlsx")
+        ):
+            raise HTTPException(
+                status_code=400, detail="yesterday_cleaned_data must be a .xlsx file."
+            )
 
         job_dir = job_directory(uuid.uuid4().hex)
         job_dir.mkdir(parents=True, exist_ok=True)
         input_path = job_input_path(job_dir, "raw-data", raw_data.filename)
-        lookup_workbook_path = job_input_path(job_dir, "daily-reference", yesterday_cleaned_data.filename)
+        lookup_workbook_path = job_input_path(
+            job_dir, "daily-reference", yesterday_cleaned_data.filename
+        )
         output_filename = output_filename_from_csv_path(input_path)
         output_path = (job_dir / output_filename).resolve()
 

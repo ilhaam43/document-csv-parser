@@ -54,18 +54,31 @@ def read_presentation_grid(path: Path) -> tuple[dict, dict]:
                     continue
                 a = cell.alignment
                 grid[cell.row, cell.column] = CellPresentation(
-                    cell.font.name or "Calibri", float(cell.font.sz or 11), cell.number_format,
-                    (a.horizontal, a.vertical, bool(a.wrapText), bool(a.shrinkToFit), a.indent, a.textRotation),
+                    cell.font.name or "Calibri",
+                    float(cell.font.sz or 11),
+                    cell.number_format,
+                    (
+                        a.horizontal,
+                        a.vertical,
+                        bool(a.wrapText),
+                        bool(a.shrinkToFit),
+                        a.indent,
+                        a.textRotation,
+                    ),
                 )
         with ZipFile(path) as archive:
             root = ET.fromstring(archive.read(worksheet_part(archive, "PIVOT")))
         sheet_format = root.find(f"{S}sheetFormatPr")
-        default_height = float(sheet_format.get("defaultRowHeight", "15")) if sheet_format is not None else 15
+        default_height = (
+            float(sheet_format.get("defaultRowHeight", "15")) if sheet_format is not None else 15
+        )
         rows = {r: (default_height, False) for r in range(1, sheet.max_row + 1)}
         for row in root.findall(f"{S}sheetData/{S}row"):
             index = int(row.get("r"))
-            rows[index] = (float(row.get("ht", default_height)) or default_height,
-                           row.get("hidden", "0") in {"1", "true"})
+            rows[index] = (
+                float(row.get("ht", default_height)) or default_height,
+                row.get("hidden", "0") in {"1", "true"},
+            )
         return grid, rows
     finally:
         book.close()
@@ -87,16 +100,30 @@ def measure_keys(pivot, body) -> list[tuple]:
                 item = cell.PivotCell
                 measure = item.DataField
                 categories = item.ColumnItems
-                key = (str(measure.SourceName).casefold(), int(measure.Function), int(measure.Calculation),
-                       tuple((str(categories(i).Parent.SourceName).casefold(), str(categories(i).Name) or "(blank)")
-                             for i in range(1, int(categories.Count) + 1)))
+                key = (
+                    str(measure.SourceName).casefold(),
+                    int(measure.Function),
+                    int(measure.Calculation),
+                    tuple(
+                        (
+                            str(categories(i).Parent.SourceName).casefold(),
+                            str(categories(i).Name) or "(blank)",
+                        )
+                        for i in range(1, int(categories.Count) + 1)
+                    ),
+                )
                 break
             except Exception:
                 if cell.Value2 not in (None, ""):
                     raise
         if key is None:
             measure = fields[(column - 1) % len(fields)]
-            key = (str(measure.SourceName).casefold(), int(measure.Function), int(measure.Calculation), ())
+            key = (
+                str(measure.SourceName).casefold(),
+                int(measure.Function),
+                int(measure.Calculation),
+                (),
+            )
         keys.append(key)
     return keys
 
@@ -107,7 +134,12 @@ def _body_layout(pivot):
     if body is None:
         bottom = int(region.Row + region.Rows.Count - 1)
         return bottom, bottom, int(region.Column + region.Columns.Count - 1), []
-    return (int(body.Row), int(body.Row + body.Rows.Count - 1), int(body.Column), measure_keys(pivot, body))
+    return (
+        int(body.Row),
+        int(body.Row + body.Rows.Count - 1),
+        int(body.Column),
+        measure_keys(pivot, body),
+    )
 
 
 def pivot_row_identity(cell, *, field_names: dict | None = None) -> tuple:
@@ -117,7 +149,11 @@ def pivot_row_identity(cell, *, field_names: dict | None = None) -> tuple:
     names, identity = [], []
     for index in range(1, count + 1):
         item = items(index)
-        source = sources[index - 1] if sources is not None else normalize_layout_text(item.Parent.SourceName)
+        source = (
+            sources[index - 1]
+            if sources is not None
+            else normalize_layout_text(item.Parent.SourceName)
+        )
         names.append(source)
         identity.append((source, str(item.Name)))
     if field_names is not None and sources is None:
@@ -127,8 +163,17 @@ def pivot_row_identity(cell, *, field_names: dict | None = None) -> tuple:
     return tuple(sorted(identity))
 
 
-def _row_identity(sheet, pivot, row: int, data_column: int, *, field_names=None,
-                   data_columns=None, data_rows=None, cell_at=None) -> tuple:
+def _row_identity(
+    sheet,
+    pivot,
+    row: int,
+    data_column: int,
+    *,
+    field_names=None,
+    data_columns=None,
+    data_rows=None,
+    cell_at=None,
+) -> tuple:
     if data_columns is None or data_rows is None:
         body = pivot.DataBodyRange
         if body is None:
@@ -139,10 +184,13 @@ def _row_identity(sheet, pivot, row: int, data_column: int, *, field_names=None,
     error = None
     values = []
     for offset in range(data_columns):
-        cell = cell_at(row, data_column+offset)
+        cell = cell_at(row, data_column + offset)
         try:
-            return (pivot_row_identity(cell, field_names=field_names) if field_names is not None
-                    else pivot_row_identity(cell))
+            return (
+                pivot_row_identity(cell, field_names=field_names)
+                if field_names is not None
+                else pivot_row_identity(cell)
+            )
         except Exception as exc:
             values.append(cell.Value2)
             error = exc
@@ -163,51 +211,77 @@ def capture_presentation(sheet, grid: dict, rows: dict) -> SheetPresentation:
         model = PivotPresentation(row_fields=fields)
         field_names = {}
         for r in range(int(outer.Row), start):
-            model.header_rows[r-int(outer.Row)] = rows.get(r, (19.5, False))
-            for c in range(int(outer.Column), int(outer.Column+outer.Columns.Count)):
+            model.header_rows[r - int(outer.Row)] = rows.get(r, (19.5, False))
+            for c in range(int(outer.Column), int(outer.Column + outer.Columns.Count)):
                 if (r, c) in grid:
-                    model.headers[r-int(outer.Row), c-int(outer.Column)] = grid[r, c]
+                    model.headers[r - int(outer.Row), c - int(outer.Column)] = grid[r, c]
                     if sheet.Cells(r, c).Value2 not in (None, ""):
-                        model.populated_headers.add((r-int(outer.Row), c-int(outer.Column)))
-        for r in range(start, end+1):
-            identity = _row_identity(sheet, pivot, r, data_column, field_names=field_names,
-                                     data_columns=len(keys), data_rows=end-start+1, cell_at=cell_at) if keys else ()
+                        model.populated_headers.add((r - int(outer.Row), c - int(outer.Column)))
+        for r in range(start, end + 1):
+            identity = (
+                _row_identity(
+                    sheet,
+                    pivot,
+                    r,
+                    data_column,
+                    field_names=field_names,
+                    data_columns=len(keys),
+                    data_rows=end - start + 1,
+                    cell_at=cell_at,
+                )
+                if keys
+                else ()
+            )
             role = row_role(identity, fields)
             height = rows.get(r, (19.5, False))[0]
             model.heights[identity] = height
             model.height_defaults[role][height] += 1
             peer_heights[kind, role][height] += 1
-            for c in range(int(region.Column), int(region.Column+region.Columns.Count)):
+            for c in range(int(region.Column), int(region.Column + region.Columns.Count)):
                 style = grid.get((r, c))
                 if style is None:
                     continue
-                key = ("label", c-int(region.Column)) if c < data_column else ("measure", keys[c-data_column] if keys else ())
+                key = (
+                    ("label", c - int(region.Column))
+                    if c < data_column
+                    else ("measure", keys[c - data_column] if keys else ())
+                )
                 model.cells[identity, key] = style
-                fallback = (role, key) if key[0] == "label" else key[:1]+key[1][:3]
+                fallback = (role, key) if key[0] == "label" else key[:1] + key[1][:3]
                 model.defaults[fallback][style] += 1
                 peers[kind, fallback][style] += 1
         models[str(pivot.Name)] = model
     return SheetPresentation(models, rows, peers, peer_heights)
 
 
-def select_cell_style(model: PivotPresentation, peers: dict, kind: str, identity: tuple, key: tuple):
+def select_cell_style(
+    model: PivotPresentation, peers: dict, kind: str, identity: tuple, key: tuple
+):
     exact = model.cells.get((identity, key))
     if exact is not None:
         return exact
     role = row_role(identity, model.row_fields)
-    if key[0] == "label" and role != "__total__" and model.cells and all(not row for row, _ in model.cells):
+    if (
+        key[0] == "label"
+        and role != "__total__"
+        and model.cells
+        and all(not row for row, _ in model.cells)
+    ):
         total = model.cells.get(((), key))
         if total is not None:
             alignment = list(total.alignment)
             alignment[4] = model.row_fields.index(role)
             return replace(total, alignment=tuple(alignment))
-    fallback = (role, key) if key[0] == "label" else key[:1]+key[1][:3]
+    fallback = (role, key) if key[0] == "label" else key[:1] + key[1][:3]
     counter = model.defaults.get(fallback) or peers.get((kind, fallback))
     if counter:
         return counter.most_common(1)[0][0]
     # An empty reference pivot has only a styled total row.
-    candidates = [counter for candidate, counter in model.defaults.items()
-                  if candidate[0] == "__total__" and key[0] == "label"]
+    candidates = [
+        counter
+        for candidate, counter in model.defaults.items()
+        if candidate[0] == "__total__" and key[0] == "label"
+    ]
     return candidates[0].most_common(1)[0][0] if candidates else None
 
 
@@ -256,7 +330,7 @@ def style_ranges(cells: list[tuple[int, int]], *, limit: int = 240):
     for column, rows in sorted(columns.items()):
         start = previous = None
         for row in sorted(rows):
-            if start is not None and row != previous+1:
+            if start is not None and row != previous + 1:
                 letter = get_column_letter(column)
                 areas.append(f"{letter}{start}:{letter}{previous}")
                 start = None
@@ -290,38 +364,66 @@ def restore_presentation(sheet, snapshot: SheetPresentation) -> None:
         kind = "summary" if len(list(pivot.DataFields)) > 1 else "phase"
         field_names = {}
         for measure in pivot.DataFields:
-            fallback = ("measure", str(measure.SourceName).casefold(), int(measure.Function), int(measure.Calculation))
+            fallback = (
+                "measure",
+                str(measure.SourceName).casefold(),
+                int(measure.Function),
+                int(measure.Calculation),
+            )
             styles = model.defaults.get(fallback) or snapshot.peers.get((kind, fallback))
             if styles:
                 number_format = styles.most_common(1)[0][0].number_format
                 if measure.NumberFormat != number_format:
                     measure.NumberFormat = number_format
         for r in range(int(outer.Row), start):
-            offset = r-int(outer.Row)
+            offset = r - int(outer.Row)
             height, flag = model.header_rows.get(offset, (19.5, False))
             row_heights[r], hidden[r] = height, flag
-            for c in range(int(outer.Column), int(outer.Column+outer.Columns.Count)):
-                style = model.headers.get((offset, c-int(outer.Column)))
+            for c in range(int(outer.Column), int(outer.Column + outer.Columns.Count)):
+                style = model.headers.get((offset, c - int(outer.Column)))
                 if style is None:
-                    candidates = [(column, value) for (row, column), value in model.headers.items() if row == offset]
+                    candidates = [
+                        (column, value)
+                        for (row, column), value in model.headers.items()
+                        if row == offset
+                    ]
                     style = max(candidates, key=lambda item: item[0])[1] if candidates else None
                 if style is not None:
-                    position = (offset, c-int(outer.Column))
+                    position = (offset, c - int(outer.Column))
                     is_new_measure_heading = (
-                        position not in model.populated_headers and c >= data_column
+                        position not in model.populated_headers
+                        and c >= data_column
                         and sheet.Cells(r, c).Value2 not in (None, "")
                     )
                     style = header_style(style, is_new_measure_heading=is_new_measure_heading)
                     assignments[style].append((r, c))
-        for r in range(start, end+1):
-            identity = _row_identity(sheet, pivot, r, data_column, field_names=field_names,
-                                     data_columns=len(keys), data_rows=end-start+1, cell_at=cell_at) if keys else ()
+        for r in range(start, end + 1):
+            identity = (
+                _row_identity(
+                    sheet,
+                    pivot,
+                    r,
+                    data_column,
+                    field_names=field_names,
+                    data_columns=len(keys),
+                    data_rows=end - start + 1,
+                    cell_at=cell_at,
+                )
+                if keys
+                else ()
+            )
             role = row_role(identity, model.row_fields)
             heights = model.height_defaults.get(role) or snapshot.peer_heights.get((kind, role))
-            row_heights[r] = model.heights.get(identity, heights.most_common(1)[0][0] if heights else 19.5)
+            row_heights[r] = model.heights.get(
+                identity, heights.most_common(1)[0][0] if heights else 19.5
+            )
             hidden[r] = False
-            for c in range(int(region.Column), int(region.Column+region.Columns.Count)):
-                key = ("label", c-int(region.Column)) if c < data_column else ("measure", keys[c-data_column] if keys else ())
+            for c in range(int(region.Column), int(region.Column + region.Columns.Count)):
+                key = (
+                    ("label", c - int(region.Column))
+                    if c < data_column
+                    else ("measure", keys[c - data_column] if keys else ())
+                )
                 style = select_cell_style(model, snapshot.peers, kind, identity, key)
                 style = display_style(style, kind, key)
                 if style is not None:
@@ -334,7 +436,7 @@ def restore_presentation(sheet, snapshot: SheetPresentation) -> None:
     state = None
     for row in sorted(row_heights):
         current = (row_heights[row], hidden.get(row, False))
-        if first is not None and (row != previous+1 or current != state):
+        if first is not None and (row != previous + 1 or current != state):
             target = sheet.Rows(f"{first}:{previous}")
             target.RowHeight, target.Hidden = state
             first = None

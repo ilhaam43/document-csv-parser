@@ -18,7 +18,13 @@ from generate_ide_tracking import (
 )
 from pipeline_stage_runner import run_ide_stage
 
-from .common import download_url, job_input_path, normalize_upload_job_id, now_seconds, save_upload_file
+from .common import (
+    download_url,
+    job_input_path,
+    normalize_upload_job_id,
+    now_seconds,
+    save_upload_file,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -163,9 +169,18 @@ def create_router(
     ) -> dict[str, object]:
         if not raw_ide_workbook.filename or not raw_ide_workbook.filename.lower().endswith(".xlsx"):
             raise HTTPException(status_code=400, detail="raw_ide_workbook must be a .xlsx file.")
-        if not previous_ide_workbook.filename or not previous_ide_workbook.filename.lower().endswith(".xlsx"):
-            raise HTTPException(status_code=400, detail="previous_ide_workbook must be a .xlsx file.")
-        if collabs_csv is not None and collabs_csv.filename and not collabs_csv.filename.lower().endswith(".csv"):
+        if (
+            not previous_ide_workbook.filename
+            or not previous_ide_workbook.filename.lower().endswith(".xlsx")
+        ):
+            raise HTTPException(
+                status_code=400, detail="previous_ide_workbook must be a .xlsx file."
+            )
+        if (
+            collabs_csv is not None
+            and collabs_csv.filename
+            and not collabs_csv.filename.lower().endswith(".csv")
+        ):
             raise HTTPException(status_code=400, detail="collabs_csv must be a .csv file.")
         job_id = normalize_upload_job_id(job_id)
         with REPORT_4_JOBS_LOCK:
@@ -181,7 +196,11 @@ def create_router(
         job_dir.mkdir(parents=True, exist_ok=True)
         raw_path = job_input_path(job_dir, "raw-ide", raw_ide_workbook.filename)
         previous_path = job_input_path(job_dir, "ide-reference", previous_ide_workbook.filename)
-        collabs_path = job_input_path(job_dir, "collabs", collabs_csv.filename) if collabs_csv is not None and collabs_csv.filename else None
+        collabs_path = (
+            job_input_path(job_dir, "collabs", collabs_csv.filename)
+            if collabs_csv is not None and collabs_csv.filename
+            else None
+        )
 
         try:
             await save_upload_file(raw_ide_workbook, raw_path)
@@ -192,7 +211,9 @@ def create_router(
                 from reports.ide.list_format import is_list_export
 
                 if not is_list_export(raw_path):
-                    raise ValueError("Legacy IDE Dashboard requires the Collabs OTC/MRC CSV. IDE List exports do not.")
+                    raise ValueError(
+                        "Legacy IDE Dashboard requires the Collabs OTC/MRC CSV. IDE List exports do not."
+                    )
             resolved_report_date = determine_ide_report_date(None, raw_path)
         except Exception as exc:
             logger.exception("Report 4 upload save failed for job %s", job_id)
@@ -207,15 +228,17 @@ def create_router(
 
         output_path = (job_dir / ide_output_filename(resolved_report_date)).resolve()
         with REPORT_4_JOBS_LOCK:
-            REPORT_4_JOBS[job_id].update({
-                "status": "queued",
-                "updated_at": now_seconds(),
-                "raw_ide_workbook_filename": raw_path.name,
-                "previous_ide_workbook_filename": previous_path.name,
-                "collabs_csv_filename": collabs_path.name if collabs_path is not None else None,
-                "report_date": resolved_report_date.isoformat(),
-                "filename": output_path.name,
-            })
+            REPORT_4_JOBS[job_id].update(
+                {
+                    "status": "queued",
+                    "updated_at": now_seconds(),
+                    "raw_ide_workbook_filename": raw_path.name,
+                    "previous_ide_workbook_filename": previous_path.name,
+                    "collabs_csv_filename": collabs_path.name if collabs_path is not None else None,
+                    "report_date": resolved_report_date.isoformat(),
+                    "filename": output_path.name,
+                }
+            )
 
         REPORT_4_EXECUTOR.submit(
             _run_report_4_upload_job,

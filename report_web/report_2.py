@@ -11,10 +11,18 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
-from csv_to_excel_on_going import output_filename_for_tracking as ongoing_output_filename_for_tracking
+from csv_to_excel_on_going import (
+    output_filename_for_tracking as ongoing_output_filename_for_tracking,
+)
 from pipeline_stage_runner import StageProcessResult, run_ongoing_stage
 
-from .common import download_url, job_input_path, normalize_upload_job_id, now_seconds, save_upload_file
+from .common import (
+    download_url,
+    job_input_path,
+    normalize_upload_job_id,
+    now_seconds,
+    save_upload_file,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -141,12 +149,21 @@ def create_router(
         job_id: str | None = Form(default=None),
         with_pivot: bool = Form(default=False),
     ) -> dict[str, object]:
-        if not tracking_workbook.filename or not tracking_workbook.filename.lower().endswith(".xlsx"):
+        if not tracking_workbook.filename or not tracking_workbook.filename.lower().endswith(
+            ".xlsx"
+        ):
             raise HTTPException(status_code=400, detail="tracking_workbook must be a .xlsx file.")
-        if not log_update_status.filename or not log_update_status.filename.lower().endswith(".csv"):
+        if not log_update_status.filename or not log_update_status.filename.lower().endswith(
+            ".csv"
+        ):
             raise HTTPException(status_code=400, detail="log_update_status must be a .csv file.")
-        if not previous_ongoing_workbook.filename or not previous_ongoing_workbook.filename.lower().endswith(".xlsx"):
-            raise HTTPException(status_code=400, detail="previous_ongoing_workbook must be a .xlsx file.")
+        if (
+            not previous_ongoing_workbook.filename
+            or not previous_ongoing_workbook.filename.lower().endswith(".xlsx")
+        ):
+            raise HTTPException(
+                status_code=400, detail="previous_ongoing_workbook must be a .xlsx file."
+            )
 
         job_id = normalize_upload_job_id(job_id)
         with REPORT_2_JOBS_LOCK:
@@ -162,7 +179,9 @@ def create_router(
         job_dir.mkdir(parents=True, exist_ok=True)
         tracking_path = job_input_path(job_dir, "daily-tracking", tracking_workbook.filename)
         log_path = job_input_path(job_dir, "log-update", log_update_status.filename)
-        previous_ongoing_path = job_input_path(job_dir, "ongoing-reference", previous_ongoing_workbook.filename)
+        previous_ongoing_path = job_input_path(
+            job_dir, "ongoing-reference", previous_ongoing_workbook.filename
+        )
         output_filename = ongoing_output_filename_for_tracking(tracking_path)
         output_path = (job_dir / output_filename).resolve()
 
@@ -181,15 +200,17 @@ def create_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         with REPORT_2_JOBS_LOCK:
-            REPORT_2_JOBS[job_id].update({
-                "status": "queued",
-                "updated_at": now_seconds(),
-                "tracking_workbook_filename": tracking_path.name,
-                "log_update_status_filename": log_path.name,
-                "previous_ongoing_workbook_filename": previous_ongoing_path.name,
-                "filename": output_path.name,
-                "with_pivot": with_pivot,
-            })
+            REPORT_2_JOBS[job_id].update(
+                {
+                    "status": "queued",
+                    "updated_at": now_seconds(),
+                    "tracking_workbook_filename": tracking_path.name,
+                    "log_update_status_filename": log_path.name,
+                    "previous_ongoing_workbook_filename": previous_ongoing_path.name,
+                    "filename": output_path.name,
+                    "with_pivot": with_pivot,
+                }
+            )
 
         REPORT_2_EXECUTOR.submit(
             _run_report_2_upload_job,
@@ -214,7 +235,6 @@ def create_router(
             "with_pivot": with_pivot,
         }
 
-
     @router.post("/convert/report-2/upload")
     async def convert_report_2_upload(
         request: Request,
@@ -223,18 +243,29 @@ def create_router(
         previous_ongoing_workbook: UploadFile = File(...),
         with_pivot: bool = Form(default=False),
     ) -> dict[str, object]:
-        if not tracking_workbook.filename or not tracking_workbook.filename.lower().endswith(".xlsx"):
+        if not tracking_workbook.filename or not tracking_workbook.filename.lower().endswith(
+            ".xlsx"
+        ):
             raise HTTPException(status_code=400, detail="tracking_workbook must be a .xlsx file.")
-        if not log_update_status.filename or not log_update_status.filename.lower().endswith(".csv"):
+        if not log_update_status.filename or not log_update_status.filename.lower().endswith(
+            ".csv"
+        ):
             raise HTTPException(status_code=400, detail="log_update_status must be a .csv file.")
-        if not previous_ongoing_workbook.filename or not previous_ongoing_workbook.filename.lower().endswith(".xlsx"):
-            raise HTTPException(status_code=400, detail="previous_ongoing_workbook must be a .xlsx file.")
+        if (
+            not previous_ongoing_workbook.filename
+            or not previous_ongoing_workbook.filename.lower().endswith(".xlsx")
+        ):
+            raise HTTPException(
+                status_code=400, detail="previous_ongoing_workbook must be a .xlsx file."
+            )
 
         job_dir = job_directory(uuid.uuid4().hex)
         job_dir.mkdir(parents=True, exist_ok=True)
         tracking_path = job_input_path(job_dir, "daily-tracking", tracking_workbook.filename)
         log_path = job_input_path(job_dir, "log-update", log_update_status.filename)
-        previous_ongoing_path = job_input_path(job_dir, "ongoing-reference", previous_ongoing_workbook.filename)
+        previous_ongoing_path = job_input_path(
+            job_dir, "ongoing-reference", previous_ongoing_workbook.filename
+        )
         output_filename = ongoing_output_filename_for_tracking(tracking_path)
         output_path = (job_dir / output_filename).resolve()
         conversion_output_path = output_path
