@@ -28,7 +28,8 @@
   package checks. `generate_ide_tracking.py` remains the IDE CLI and dispatcher;
   `ide_reference_audit.py` remains the standalone comparison tool.
 - `templates/` and `static/` hold the web forms and browser scripts.
-  The `send_report_*_email.py` scripts handle report email separately.
+  `report_web/email.py` owns email preparation, while `send_report_*_email.py`
+  and `local_send_report_email.py` keep their standalone entry points.
 - `tests/` holds automated checks. `docs/` and `deployment/windows/` hold
   operational notes and Windows deployment scripts.
 
