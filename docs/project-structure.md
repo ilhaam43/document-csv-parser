@@ -24,6 +24,16 @@
 - `tests/` holds automated checks. `docs/` and `deployment/windows/` hold
   operational notes and Windows deployment scripts.
 
+## Legacy Scripts
+
+The web app, daily stage runner, checked-in deployment scripts, and known
+local validation scripts do not reference `csv_to_excel_api.py` or
+`generate_iphone_tracking_api.py`. The former is a separate historical Daily
+CSV converter, not an alias of the current generator. The latter is an import
+wrapper for iPhone generation, not a registered web route. Keep both unchanged
+until any external users are identified and compatibility is verified. For new
+integrations, use the current web or CLI entry points.
+
 Keep existing CLI names and default paths stable during structural changes.
 Some input, reference, and output directories contain tracked scaffolding or
 examples. Verify their usage before moving them and keep new report samples
