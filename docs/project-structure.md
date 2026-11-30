@@ -21,6 +21,9 @@
   and Pipeline uploads before Excel starts.
 - `report_excel/` owns shared pivot layout, filters, completion thresholds,
   and the cross-process Excel lock. Import the package paths in new code.
+- `reports/daily/` owns Report 1's column schema, target-month rules, and
+  prior-workbook lookups. `csv_to_excel.py` remains the CLI and owns report
+  orchestration and native Excel refresh; existing imports still work.
 - `reports/ide/` owns the IDE List format, pivot presentation, and workbook
   package checks. `generate_ide_tracking.py` remains the IDE CLI and dispatcher;
   `ide_reference_audit.py` remains the standalone comparison tool.
