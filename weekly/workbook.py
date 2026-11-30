@@ -14,7 +14,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from excel_automation_lock import excel_process_lock
+from report_excel.automation_lock import excel_process_lock
 from pipeline_stage_runner import wait_for_xlsx
 
 from .constants import (

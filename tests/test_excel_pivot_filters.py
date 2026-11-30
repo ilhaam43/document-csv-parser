@@ -1,7 +1,7 @@
 import unittest
 from datetime import date
 
-from excel_pivot_filters import (
+from report_excel.pivot_filters import (
     apply_month_target_filter,
     configure_pivot_cache_for_current_source,
     is_dynamic_target_header,

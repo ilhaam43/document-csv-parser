@@ -15,14 +15,14 @@ from pathlib import Path
 
 import pandas as pd
 from charset_normalizer import from_path
-from completion_threshold_rules import ONGOING_PROFILE
-from excel_pivot_filters import (
+from report_excel.completion_thresholds import ONGOING_PROFILE
+from report_excel.pivot_filters import (
     apply_month_target_filter,
     configure_pivot_cache_for_current_source,
     set_pivot_item_order,
     set_visible_items_exact,
 )
-from excel_pivot_layout import (
+from report_excel.pivot_layout import (
     DAILY_TABLE_BODY_ALIGNMENTS,
     align_completion_threshold_legends,
     align_table_body_columns,

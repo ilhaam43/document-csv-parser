@@ -9,6 +9,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY *.py ./
+COPY report_excel ./report_excel
 COPY report_web ./report_web
 COPY weekly ./weekly
 COPY templates ./templates

@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from excel_pivot_layout import align_table_body_columns, capture_pivot_alignments, restore_pivot_alignments
+from report_excel.pivot_layout import align_table_body_columns, capture_pivot_alignments, restore_pivot_alignments
 
 
 class Collection:

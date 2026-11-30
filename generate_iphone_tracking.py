@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from completion_threshold_rules import TARGET_AFTER_MODE, WEEKLY_MODE
-from excel_pivot_filters import (
+from report_excel.completion_thresholds import TARGET_AFTER_MODE, WEEKLY_MODE
+from report_excel.pivot_filters import (
     apply_month_target_filter,
     configure_pivot_cache_for_current_source,
     find_named_pivot_field,
@@ -24,7 +24,7 @@ from excel_pivot_filters import (
     set_visible_items_exact,
     set_page_field_to_all,
 )
-from excel_pivot_layout import (
+from report_excel.pivot_layout import (
     align_completion_threshold_legends,
     align_pivot_row_order,
     align_table_body_columns,

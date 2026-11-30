@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from excel_automation_lock import excel_process_lock
+from report_excel.automation_lock import excel_process_lock
 from pipeline_stage_runner import (
     StageProcessResult,
     _publish_atomic_output,

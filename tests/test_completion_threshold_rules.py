@@ -1,7 +1,7 @@
 import unittest
 from datetime import date
 
-from completion_threshold_rules import (
+from report_excel.completion_thresholds import (
     ONGOING_PROFILE,
     STANDARD_PROFILE,
     TARGET_AFTER_MODE,

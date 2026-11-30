@@ -4,7 +4,7 @@ from datetime import date
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from excel_pivot_layout import (
+from report_excel.pivot_layout import (
     align_completion_threshold_legends,
     apply_completion_icon_thresholds,
     completion_legend_values,
@@ -16,7 +16,7 @@ from excel_pivot_layout import (
     section_banner_end_columns,
     update_dynamic_pivot_section_titles,
 )
-from completion_threshold_rules import completion_thresholds_for
+from report_excel.completion_thresholds import completion_thresholds_for
 
 
 class FakeIconCondition:
@@ -155,7 +155,7 @@ class CompletionPercentageFormattingTests(unittest.TestCase):
             Formula='=0' if (row, col) == (12, 8) else '',
             Value2=0 if (row, col) == (12, 8) else None, Address=f'R{row}C{col}',
         )
-        with patch('excel_pivot_layout.apply_completion_icon_thresholds', return_value=1) as apply:
+        with patch('report_excel.pivot_layout.apply_completion_icon_thresholds', return_value=1) as apply:
             align_completion_threshold_legends(sheet, date(2027, 3, 2), [(13, 1, 'weekly')])
         self.assertEqual(apply.call_count, 1)
         self.assertEqual(apply.call_args.kwargs, {'create_if_missing': True})

@@ -13,7 +13,7 @@ from pathlib import Path
 import csv_to_excel
 import csv_to_excel_on_going
 import generate_iphone_tracking
-from excel_automation_lock import excel_process_lock
+from report_excel.automation_lock import excel_process_lock
 from pipeline_stage_runner import run_daily_stage, run_iphone_stage, run_ongoing_stage
 
 

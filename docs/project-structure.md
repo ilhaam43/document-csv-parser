@@ -19,12 +19,19 @@
 - `pipeline_stage_runner.py` runs the daily, ongoing, iPhone, and IDE generator
   stages in isolated processes. `daily_input_validation.py` validates Report 3
   and Pipeline uploads before Excel starts.
+- `report_excel/` owns shared pivot layout, filters, completion thresholds,
+  and the cross-process Excel lock. Import the package paths in new code.
 - `templates/` and `static/` hold the web forms and browser scripts.
   The `send_report_*_email.py` scripts handle report email separately.
 - `tests/` holds automated checks. `docs/` and `deployment/windows/` hold
   operational notes and Windows deployment scripts.
 
 ## Legacy Scripts
+
+The root `excel_automation_lock.py`, `excel_pivot_layout.py`, and
+`completion_threshold_rules.py` are compatibility imports for external audit
+tools. They resolve to the same modules in `report_excel/`; they do not have
+separate implementations or lock state.
 
 The web app, daily stage runner, checked-in deployment scripts, and known
 local validation scripts do not reference `csv_to_excel_api.py` or

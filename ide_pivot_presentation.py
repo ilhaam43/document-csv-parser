@@ -11,7 +11,7 @@ from zipfile import ZipFile
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
-from excel_pivot_layout import normalize_layout_text
+from report_excel.pivot_layout import normalize_layout_text
 from ide_workbook_package import S, worksheet_part
 
 

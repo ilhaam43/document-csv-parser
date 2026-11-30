@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from completion_threshold_rules import TARGET_AFTER_MODE, WEEKLY_MODE
+from report_excel.completion_thresholds import TARGET_AFTER_MODE, WEEKLY_MODE
 from generate_iphone_tracking import (
     IPHONE_COMPLETION_LAYOUT_SPECS, YearPivotSelection, capture_year_pivot_selection,
     local_pivot_source_table, normalize_iphone_completion_pivot_names, refresh_pivots,

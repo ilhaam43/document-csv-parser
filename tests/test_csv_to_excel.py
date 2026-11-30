@@ -193,7 +193,7 @@ class ReportOneBusinessRuleTests(unittest.TestCase):
         pivot = SimpleNamespace(Name='Summary', DataBodyRange=SimpleNamespace(
             Cells=lambda r, c: cells[r, c], Rows=SimpleNamespace(Count=2), Columns=SimpleNamespace(Count=2),
         ))
-        with patch('excel_pivot_layout.pivot_row_identity', side_effect=lambda cell: cell.identity):
+        with patch('report_excel.pivot_layout.pivot_row_identity', side_effect=lambda cell: cell.identity):
             self.assertEqual(completion_denominator_references(pivot), {('detail',): 'C116', (): 'C117'})
             cells[2, 2].identity = ('detail',)
             with self.assertRaisesRegex(RuntimeError, 'duplicate summary row'):

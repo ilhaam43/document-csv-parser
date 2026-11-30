@@ -19,13 +19,13 @@ from typing import Iterable
 
 import pandas as pd
 from charset_normalizer import from_path
-from excel_pivot_filters import (
+from report_excel.pivot_filters import (
     apply_month_target_filter,
     configure_pivot_cache_for_current_source,
     find_named_pivot_field,
     set_visible_items_exact,
 )
-from excel_pivot_layout import (
+from report_excel.pivot_layout import (
     align_completion_threshold_legends,
     align_pivot_row_order,
     align_table_body_columns,

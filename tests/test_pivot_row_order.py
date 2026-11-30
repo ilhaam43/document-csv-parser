@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from excel_pivot_layout import align_pivot_row_order
+from report_excel.pivot_layout import align_pivot_row_order
 
 
 class Item:

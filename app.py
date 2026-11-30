@@ -23,7 +23,7 @@ from csv_to_excel_on_going import (
     output_filename_for_tracking as ongoing_output_filename_for_tracking,
 )
 from daily_input_validation import InputValidationError, validate_pipeline_inputs
-from excel_automation_lock import excel_process_lock as _excel_process_lock
+from report_excel.automation_lock import excel_process_lock as _excel_process_lock
 from generate_iphone_tracking import (
     default_output_path as iphone_default_output_path,
 )

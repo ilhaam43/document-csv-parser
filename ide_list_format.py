@@ -24,7 +24,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.styles.numbers import BUILTIN_FORMATS
 
 from ide_pivot_presentation import pivot_row_identity
-from excel_pivot_filters import is_dynamic_target_header
+from report_excel.pivot_filters import is_dynamic_target_header
 from ide_workbook_package import conditional_formats, validate_table_and_caches, worksheet_part
 
 
@@ -514,7 +514,7 @@ def _write_native(path: Path, frame: pd.DataFrame, report_date: date, *, raw_pat
         capture_pivot_percentage_blocks, com_value, contiguous_row_ranges, normalize_pivot_section_row_visibility,
         update_pivot_period_titles, target_header, normalize_pivot_percentage_borders,
     )
-    from excel_pivot_layout import resize_dynamic_pivot_section_banners
+    from report_excel.pivot_layout import resize_dynamic_pivot_section_banners
     from ide_pivot_presentation import read_presentation_grid, capture_presentation, restore_presentation
 
     stage_start = perf_counter()

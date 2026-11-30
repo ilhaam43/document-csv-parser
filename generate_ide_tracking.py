@@ -21,13 +21,13 @@ from dateutil import parser as date_parser
 from openpyxl import load_workbook
 from openpyxl.utils import column_index_from_string, get_column_letter
 
-from completion_threshold_rules import (
+from report_excel.completion_thresholds import (
     CompletionThresholds,
     STANDARD_PROFILE,
     WEEKLY_MODE,
     completion_thresholds_for,
 )
-from excel_pivot_layout import (
+from report_excel.pivot_layout import (
     EXCEL_MAX_ROW,
     PivotAlignmentModel,
     apply_completion_icon_thresholds,
@@ -39,7 +39,7 @@ from excel_pivot_layout import (
     restore_pivot_alignments,
     resize_dynamic_pivot_section_banners,
 )
-from excel_pivot_filters import configure_pivot_cache_for_current_source
+from report_excel.pivot_filters import configure_pivot_cache_for_current_source
 
 
 DEFAULT_INPUT_DIR = "input-ide"
