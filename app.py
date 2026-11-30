@@ -1,7 +1,6 @@
 ﻿from __future__ import annotations
 
 import contextlib
-import io
 import logging
 import os
 import shutil
@@ -12,23 +11,14 @@ import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from types import SimpleNamespace
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from csv_to_excel import (
-    ConvertOptions,
-    convert_many,
-    convert_one,
-    output_filename_from_csv_path,
-    resolve_csv_files,
-    resolve_output_path,
-)
+from csv_to_excel import output_filename_from_csv_path
 from csv_to_excel_on_going import (
     output_filename_for_tracking as ongoing_output_filename_for_tracking,
 )
@@ -43,7 +33,7 @@ from send_report_3_email import report_3_target_complete_range
 from send_report_4_email import REPORT_4_IMAGE_IDS, report_4_ranges
 from screenshot_upload import report_screenshot_targets, replace_inline_image_sources
 from pipeline_stage_runner import run_daily_stage, run_iphone_stage, run_ongoing_stage
-from report_web import report_2, report_3, report_4
+from report_web import report_1, report_2, report_3, report_4
 from report_web.common import (
     download_url as _download_url,
     job_input_path as _job_input_path,
@@ -91,14 +81,10 @@ def ensure_runtime_directories() -> None:
 
 ensure_runtime_directories()
 
-REPORT_1_JOBS: dict[str, dict[str, object]] = {}
-REPORT_1_JOBS_LOCK = threading.Lock()
-REPORT_1_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="report-1")
 PIPELINE_JOBS: dict[str, dict[str, object]] = {}
 PIPELINE_JOBS_LOCK = threading.Lock()
 PIPELINE_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pipeline")
 EXCEL_COM_LOCK = threading.RLock()
-REPORT_1_EXCEL_TIMEOUT_SECONDS = 25 * 60
 PIPELINE_EXCEL_TIMEOUT_SECONDS = 60 * 60
 
 app = FastAPI(
@@ -133,27 +119,6 @@ def _run_locked_excel_stage(stage_callable, timeout_seconds: int, *args):
     with EXCEL_COM_LOCK:
         with _excel_process_lock(timeout_seconds):
             return stage_callable(*args)
-
-
-class ConvertPathRequest(BaseModel):
-    input_path: str = Field(default="input-today")
-    output_path: str | None = None
-    delimiter: str | None = None
-    encoding: str | None = None
-    normalize_headers: bool = True
-    keep_empty: bool = False
-    drop_empty_columns: bool = False
-    dedupe: bool = False
-    infer_types: bool = False
-    combine: bool = False
-    refresh_template: bool = False
-
-
-def _resolve_path(value: str | Path) -> Path:
-    path = Path(value)
-    if path.is_absolute():
-        return path
-    return (APP_ROOT / path).resolve()
 
 
 def _api_job_directory(job_id: str) -> Path:
@@ -272,21 +237,6 @@ def _run_email_report_4(workbook_path: Path, image_path: Path, recipient: str, s
     return result
 
 
-def _set_report_1_job(job_id: str, **updates: object) -> None:
-    with REPORT_1_JOBS_LOCK:
-        job = REPORT_1_JOBS.get(job_id)
-        if not job:
-            return
-        job.update(updates)
-        job["updated_at"] = _now_seconds()
-
-
-def _get_report_1_job(job_id: str) -> dict[str, object] | None:
-    with REPORT_1_JOBS_LOCK:
-        job = REPORT_1_JOBS.get(job_id)
-        return dict(job) if job else None
-
-
 def _set_pipeline_job(job_id: str, **updates: object) -> None:
     with PIPELINE_JOBS_LOCK:
         job = PIPELINE_JOBS.get(job_id)
@@ -307,7 +257,7 @@ def _mark_job_downloaded(job_id: str) -> None:
         "downloaded": True,
         "downloaded_at": _now_seconds(),
     }
-    _set_report_1_job(job_id, **updates)
+    report_1.set_report_1_job(job_id, **updates)
     report_2.set_report_2_job(job_id, **updates)
     report_3.set_report_3_job(job_id, **updates)
     report_4.set_report_4_job(job_id, **updates)
@@ -428,109 +378,6 @@ def _run_with_excel_watchdog(
         return None
 
 
-def _run_conversion(
-    input_path: Path,
-    output_path: Path | None,
-    request: ConvertPathRequest,
-    lookup_workbook: Path | None = None,
-) -> dict[str, object]:
-    csv_files = resolve_csv_files(input_path)
-    args = SimpleNamespace(output=output_path, combine=request.combine)
-    resolved_output = resolve_output_path(input_path, csv_files, args).resolve()
-    options = ConvertOptions(
-        output=resolved_output,
-        delimiter=request.delimiter,
-        encoding=request.encoding,
-        normalize_headers=request.normalize_headers,
-        keep_empty=request.keep_empty,
-        drop_empty_columns=request.drop_empty_columns,
-        dedupe=request.dedupe,
-        infer_types=request.infer_types,
-        combine=request.combine,
-        refresh_template=request.refresh_template,
-        lookup_workbook=lookup_workbook,
-    )
-
-    stdout = io.StringIO()
-    stderr = io.StringIO()
-    started = time.perf_counter()
-    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-        with _initialized_com_thread():
-            if len(csv_files) == 1 and input_path.is_file():
-                convert_one(csv_files[0], resolved_output, options)
-                output_files = [resolved_output]
-            else:
-                convert_many(csv_files, options)
-                if request.combine:
-                    output_files = [resolved_output]
-                else:
-                    output_files = [resolved_output / output_filename_from_csv_path(csv_path) for csv_path in csv_files]
-    elapsed_seconds = time.perf_counter() - started
-
-    return {
-        "elapsed_seconds": round(elapsed_seconds, 3),
-        "input_files": [str(path) for path in csv_files],
-        "output_path": str(resolved_output),
-        "output_files": [str(path) for path in output_files],
-        "stdout": stdout.getvalue().strip(),
-        "stderr": stderr.getvalue().strip(),
-        "refresh_template": request.refresh_template,
-    }
-
-
-def _run_report_1_upload_job(
-    job_id: str,
-    input_path: Path,
-    lookup_workbook_path: Path,
-    output_path: Path,
-    conversion_request: ConvertPathRequest,
-) -> None:
-    _set_report_1_job(job_id, status="running", started_at=_now_seconds())
-
-    def work() -> dict[str, object]:
-        result = run_daily_stage(
-            input_path,
-            lookup_workbook_path,
-            output_path,
-            conversion_request.refresh_template,
-            delimiter=conversion_request.delimiter,
-            encoding=conversion_request.encoding,
-            normalize_headers=conversion_request.normalize_headers,
-            keep_empty=conversion_request.keep_empty,
-            drop_empty_columns=conversion_request.drop_empty_columns,
-            dedupe=conversion_request.dedupe,
-            infer_types=conversion_request.infer_types,
-            timeout_seconds=REPORT_1_EXCEL_TIMEOUT_SECONDS,
-        )
-        return {
-            "elapsed_seconds": round(result.elapsed_seconds, 3),
-            "stdout": result.stdout,
-            "stderr": result.stderr,
-        }
-
-    result = _run_with_excel_watchdog(
-        "Report 1",
-        job_id,
-        _set_report_1_job,
-        output_path.parent,
-        REPORT_1_EXCEL_TIMEOUT_SECONDS,
-        work,
-    )
-    if result is None:
-        return
-    _set_report_1_job(
-        job_id,
-        status="succeeded",
-        completed_at=_now_seconds(),
-        elapsed_seconds=result["elapsed_seconds"],
-        filename=output_path.name,
-        output_file=str(output_path),
-        refresh_template=conversion_request.refresh_template,
-        stdout=result.get("stdout", ""),
-        stderr=result.get("stderr", ""),
-    )
-
-
 def _run_pipeline_conversion(
     data_order_csv_path: Path,
     daily_reference_workbook_path: Path,
@@ -569,7 +416,7 @@ def _run_pipeline_conversion(
                     daily_reference_workbook_path,
                     daily_output_path,
                     refresh_template,
-                    timeout_seconds=REPORT_1_EXCEL_TIMEOUT_SECONDS,
+                    timeout_seconds=report_1.REPORT_1_EXCEL_TIMEOUT_SECONDS,
                 ),
             )
             record_stage(
@@ -677,11 +524,6 @@ def frontend_page(filename: str) -> FileResponse:
 @app.get("/")
 def home() -> RedirectResponse:
     return RedirectResponse(url="/report-1", status_code=302)
-
-
-@app.get("/report-1")
-def upload_page() -> FileResponse:
-    return frontend_page("index.html")
 
 
 @app.get("/pipeline")
@@ -880,38 +722,6 @@ async def prepare_email_report(
     )
 
 
-@app.get("/jobs/report-1/{job_id}")
-def report_1_job_status(request: Request, job_id: str) -> dict[str, object]:
-    try:
-        uuid.UUID(job_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail="Job not found.") from exc
-
-    job = _get_report_1_job(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found.")
-
-    response = {
-        "job_id": job_id,
-        "status": job["status"],
-        "created_at": job["created_at"],
-        "updated_at": job["updated_at"],
-        "raw_data_filename": job.get("raw_data_filename"),
-        "yesterday_cleaned_data_filename": job.get("yesterday_cleaned_data_filename"),
-        "filename": job.get("filename"),
-        "elapsed_seconds": job.get("elapsed_seconds"),
-        "refresh_template": job.get("refresh_template"),
-        "error": job.get("error"),
-        "downloaded": job.get("downloaded", False),
-        "downloaded_at": job.get("downloaded_at"),
-    }
-    if job.get("status") == "succeeded" and job.get("filename") and not job.get("downloaded"):
-        response["success"] = True
-        response["message"] = "CSV converted successfully."
-        response["download_url"] = _download_url(request, job_id, str(job["filename"]))
-    return response
-
-
 @app.get("/jobs/pipeline/{job_id}")
 def pipeline_job_status(request: Request, job_id: str) -> dict[str, object]:
     try:
@@ -976,189 +786,6 @@ def download_output(job_id: str, filename: str) -> FileResponse:
         filename=output_path.name,
         background=BackgroundTask(_delete_job_dir_after_download, job_id, job_dir),
     )
-
-
-@app.post("/convert/path")
-async def convert_path(request: ConvertPathRequest) -> dict[str, object]:
-    input_path = _resolve_path(request.input_path)
-    output_path = _resolve_path(request.output_path) if request.output_path else None
-    try:
-        return await run_in_threadpool(_run_conversion, input_path, output_path, request)
-    except Exception as exc:
-        logger.exception("Path conversion failed for input %s", input_path)
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.post("/convert/upload/jobs")
-async def start_report_1_upload_job(
-    request: Request,
-    raw_data: UploadFile = File(...),
-    yesterday_cleaned_data: UploadFile = File(...),
-    job_id: str | None = Form(default=None),
-    delimiter: str | None = Form(default=None),
-    encoding: str | None = Form(default=None),
-    normalize_headers: bool = Form(default=True),
-    keep_empty: bool = Form(default=False),
-    drop_empty_columns: bool = Form(default=False),
-    dedupe: bool = Form(default=False),
-    infer_types: bool = Form(default=False),
-    refresh_template: bool = Form(default=False),
-) -> dict[str, object]:
-    if not raw_data.filename or not raw_data.filename.lower().endswith(".csv"):
-        raise HTTPException(status_code=400, detail="raw_data must be a .csv file.")
-    if not yesterday_cleaned_data.filename or not yesterday_cleaned_data.filename.lower().endswith(".xlsx"):
-        raise HTTPException(status_code=400, detail="yesterday_cleaned_data must be a .xlsx file.")
-
-    job_id = _normalize_upload_job_id(job_id)
-    with REPORT_1_JOBS_LOCK:
-        if job_id in REPORT_1_JOBS:
-            raise HTTPException(status_code=409, detail="Report 1 job already exists.")
-        REPORT_1_JOBS[job_id] = {
-            "status": "uploading",
-            "created_at": _now_seconds(),
-            "updated_at": _now_seconds(),
-        }
-
-    job_dir = (APP_ROOT / API_WORK_DIR / job_id).resolve()
-    job_dir.mkdir(parents=True, exist_ok=True)
-    input_path = _job_input_path(job_dir, "raw-data", raw_data.filename)
-    lookup_workbook_path = _job_input_path(job_dir, "daily-reference", yesterday_cleaned_data.filename)
-    output_filename = output_filename_from_csv_path(input_path)
-    output_path = (job_dir / output_filename).resolve()
-
-    try:
-        await _save_upload_file(raw_data, input_path)
-        await _save_upload_file(yesterday_cleaned_data, lookup_workbook_path)
-    except Exception as exc:
-        logger.exception("Report 1 upload save failed for job %s", job_id)
-        _set_report_1_job(
-            job_id,
-            status="failed",
-            completed_at=_now_seconds(),
-            error=str(exc),
-        )
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    conversion_request = ConvertPathRequest(
-        input_path=str(input_path),
-        output_path=str(output_path),
-        delimiter=delimiter or None,
-        encoding=encoding or None,
-        normalize_headers=normalize_headers,
-        keep_empty=keep_empty,
-        drop_empty_columns=drop_empty_columns,
-        dedupe=dedupe,
-        infer_types=infer_types,
-        refresh_template=refresh_template,
-    )
-
-    with REPORT_1_JOBS_LOCK:
-        REPORT_1_JOBS[job_id].update({
-            "status": "queued",
-            "updated_at": _now_seconds(),
-            "raw_data_filename": input_path.name,
-            "yesterday_cleaned_data_filename": lookup_workbook_path.name,
-            "filename": output_path.name,
-            "refresh_template": refresh_template,
-        })
-
-    REPORT_1_EXECUTOR.submit(
-        _run_report_1_upload_job,
-        job_id,
-        input_path,
-        lookup_workbook_path,
-        output_path,
-        conversion_request,
-    )
-
-    return {
-        "success": True,
-        "message": "Report 1 conversion queued.",
-        "job_id": job_id,
-        "status": "queued",
-        "status_url": f"/jobs/report-1/{job_id}",
-        "filename": output_path.name,
-        "raw_data_filename": input_path.name,
-        "yesterday_cleaned_data_filename": lookup_workbook_path.name,
-        "refresh_template": refresh_template,
-    }
-
-
-@app.post("/convert/upload")
-async def convert_upload(
-    request: Request,
-    raw_data: UploadFile = File(...),
-    yesterday_cleaned_data: UploadFile = File(...),
-    delimiter: str | None = Form(default=None),
-    encoding: str | None = Form(default=None),
-    normalize_headers: bool = Form(default=True),
-    keep_empty: bool = Form(default=False),
-    drop_empty_columns: bool = Form(default=False),
-    dedupe: bool = Form(default=False),
-    infer_types: bool = Form(default=False),
-    refresh_template: bool = Form(default=False),
-) -> dict[str, object]:
-    if not raw_data.filename or not raw_data.filename.lower().endswith(".csv"):
-        raise HTTPException(status_code=400, detail="raw_data must be a .csv file.")
-    if not yesterday_cleaned_data.filename or not yesterday_cleaned_data.filename.lower().endswith(".xlsx"):
-        raise HTTPException(status_code=400, detail="yesterday_cleaned_data must be a .xlsx file.")
-
-    job_dir = (APP_ROOT / API_WORK_DIR / uuid.uuid4().hex).resolve()
-    job_dir.mkdir(parents=True, exist_ok=True)
-    input_path = _job_input_path(job_dir, "raw-data", raw_data.filename)
-    lookup_workbook_path = _job_input_path(job_dir, "daily-reference", yesterday_cleaned_data.filename)
-    output_filename = output_filename_from_csv_path(input_path)
-    output_path = (job_dir / output_filename).resolve()
-
-    try:
-        await _save_upload_file(raw_data, input_path)
-        await _save_upload_file(yesterday_cleaned_data, lookup_workbook_path)
-
-        conversion_request = ConvertPathRequest(
-            input_path=str(input_path),
-            output_path=str(output_path),
-            delimiter=delimiter or None,
-            encoding=encoding or None,
-            normalize_headers=normalize_headers,
-            keep_empty=keep_empty,
-            drop_empty_columns=drop_empty_columns,
-            dedupe=dedupe,
-            infer_types=infer_types,
-            refresh_template=refresh_template,
-        )
-        stage_result = await run_in_threadpool(
-            _run_locked_excel_stage,
-            run_daily_stage,
-            REPORT_1_EXCEL_TIMEOUT_SECONDS,
-            input_path,
-            lookup_workbook_path,
-            output_path,
-            conversion_request.refresh_template,
-            conversion_request.delimiter,
-            conversion_request.encoding,
-            conversion_request.normalize_headers,
-            conversion_request.keep_empty,
-            conversion_request.drop_empty_columns,
-            conversion_request.dedupe,
-            conversion_request.infer_types,
-            REPORT_1_EXCEL_TIMEOUT_SECONDS,
-        )
-        result = {"elapsed_seconds": round(stage_result.elapsed_seconds, 3)}
-    except Exception as exc:
-        logger.exception("Report 1 upload conversion failed for job %s", job_dir.name)
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    return {
-        "success": True,
-        "message": "CSV converted successfully.",
-        "elapsed_seconds": result["elapsed_seconds"],
-        "filename": output_path.name,
-        "raw_data_filename": input_path.name,
-        "yesterday_cleaned_data_filename": lookup_workbook_path.name,
-        "output_file": str(output_path),
-        "download_url": _download_url(request, job_dir.name, output_path.name),
-        "refresh_template": refresh_template,
-    }
 
 
 @app.post("/convert/pipeline/upload/jobs")
@@ -1344,6 +971,17 @@ async def convert_pipeline_upload(
         "ongoing_with_pivot": ongoing_with_pivot,
     }
 
+
+app.include_router(
+    report_1.create_router(
+        app_root=APP_ROOT,
+        frontend_page=frontend_page,
+        job_directory=_api_job_directory,
+        initialized_com_thread=_initialized_com_thread,
+        run_locked_excel_stage=_run_locked_excel_stage,
+        run_with_excel_watchdog=_run_with_excel_watchdog,
+    )
+)
 
 for report in (report_2, report_3):
     app.include_router(

@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
@@ -14,7 +15,7 @@ import app as app_module
 from csv_to_excel import LOOKUP_REQUIRED_HEADERS
 from ide_list_format import REQUIRED as IDE_LIST_REQUIRED_HEADERS
 from pipeline_stage_runner import StageProcessResult
-from report_web import report_2, report_3, report_4
+from report_web import report_1, report_2, report_3, report_4
 
 
 def workbook_upload(filename, sheets):
@@ -204,7 +205,7 @@ class ReportJobPathTests(unittest.TestCase):
             client = TestClient(app_module.app)
             with (
                 patch.object(app_module, "API_WORK_DIR", api_work_dir),
-                patch.object(app_module.REPORT_1_EXECUTOR, "submit") as submit,
+                patch.object(report_1.REPORT_1_EXECUTOR, "submit") as submit,
             ):
                 response = client.post(
                     "/convert/upload/jobs",
@@ -237,8 +238,88 @@ class ReportJobPathTests(unittest.TestCase):
             self.assertEqual(output_path.parent, raw_path.parent.parent.parent)
             self.assertNotEqual(output_path.parent, (app_module.APP_ROOT / app_module.CONVERSION_OUTPUT_DIR).resolve())
             self.assertEqual(output_path.name, "Daily Tracking 28 August 2026.xlsx")
-            with app_module.REPORT_1_JOBS_LOCK:
-                app_module.REPORT_1_JOBS.pop(client_job_id, None)
+            with report_1.REPORT_1_JOBS_LOCK:
+                report_1.REPORT_1_JOBS.pop(client_job_id, None)
+
+    def test_report_1_uploads_preserve_refresh_flags_and_download(self) -> None:
+        for queued in (True, False):
+            job_id = uuid.uuid4().hex
+            contents = daily_upload()[1]
+
+            def run_daily(raw, reference, output, refresh, *args, **kwargs):
+                self.assertEqual(raw.parent.name, "raw-data")
+                self.assertEqual(reference.parent.name, "daily-reference")
+                self.assertIs(refresh, queued)
+                output.write_bytes(contents)
+                return StageProcessResult("", "", 1.5)
+
+            with (
+                self.subTest(queued=queued),
+                TemporaryDirectory() as temp_dir,
+                TestClient(app_module.app) as client,
+                patch.object(app_module, "API_WORK_DIR", Path(temp_dir)),
+                patch.object(app_module, "_excel_process_lock", side_effect=lambda _: nullcontext()),
+                patch.object(report_1, "run_daily_stage", side_effect=run_daily) as stage,
+                patch.object(report_1.REPORT_1_EXECUTOR, "submit",
+                             side_effect=lambda run, *args: run(*args)),
+            ):
+                self.addCleanup(report_1.REPORT_1_JOBS.pop, job_id, None)
+                inputs = pipeline_uploads()
+                files = {key: inputs[key] for key in ("raw_data", "yesterday_cleaned_data")}
+                route = "/convert/upload" + ("/jobs" if queued else "")
+                data = {"job_id": job_id, "refresh_template": "true"} if queued else {}
+                response = client.post(route, files=files, data=data)
+                self.assertEqual(response.status_code, 200, response.text)
+                payload = response.json()
+                self.assertIs(payload["refresh_template"], queued)
+                if queued:
+                    self.assertEqual(payload["status"], "queued")
+                    payload = client.get(payload["status_url"]).json()
+                    self.assertEqual(payload["status"], "succeeded")
+                self.assertEqual(payload["filename"], "Daily Tracking 7 September 2026.xlsx")
+                self.assertEqual(payload["elapsed_seconds"], 1.5)
+                download = client.get(payload["download_url"])
+                self.assertEqual(download.status_code, 200)
+                self.assertEqual(download.content, contents)
+                self.assertFalse(stage.call_args.args[2].exists())
+                if queued:
+                    downloaded = client.get(f"/jobs/report-1/{job_id}").json()
+                    self.assertTrue(downloaded["downloaded"])
+                    self.assertNotIn("download_url", downloaded)
+
+    def test_report_1_legacy_path_resolves_from_app_root_preserving_options(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir).resolve()
+            raw = root / "input-today" / "input.csv"
+            raw.parent.mkdir()
+            raw.write_text("quo;status\nQ1;new\n", encoding="utf-8")
+            web = FastAPI()
+            web.include_router(report_1.create_router(
+                app_root=root,
+                frontend_page=app_module.frontend_page,
+                job_directory=app_module._api_job_directory,
+                initialized_com_thread=nullcontext,
+                run_locked_excel_stage=app_module._run_locked_excel_stage,
+                run_with_excel_watchdog=app_module._run_with_excel_watchdog,
+            ))
+            with TestClient(web) as client, patch.object(report_1, "convert_one") as convert:
+                response = client.post("/convert/path", json={
+                    "input_path": "input-today/input.csv", "output_path": "export/result.xlsx",
+                    "delimiter": ";", "encoding": "utf-8", "dedupe": True,
+                })
+            self.assertEqual(response.status_code, 200, response.text)
+            output = root / "export" / "result.xlsx"
+            source, target, options = convert.call_args.args
+            self.assertEqual(source, raw)
+            self.assertEqual(target, output)
+            self.assertEqual(options.delimiter, ";")
+            self.assertEqual(options.encoding, "utf-8")
+            self.assertTrue(options.dedupe)
+            self.assertFalse(options.refresh_template)
+            payload = response.json()
+            self.assertEqual(payload["input_files"], [str(raw)])
+            self.assertEqual(payload["output_files"], [str(output)])
+            self.assertFalse(payload["refresh_template"])
 
     def test_report_4_honors_client_job_id_for_page_resume(self) -> None:
         with TemporaryDirectory() as temp_dir:
