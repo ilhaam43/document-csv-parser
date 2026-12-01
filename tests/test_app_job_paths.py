@@ -153,7 +153,7 @@ class ReportJobPathTests(unittest.TestCase):
                 patch.object(report_4.REPORT_4_EXECUTOR, "submit",
                              side_effect=lambda run, *args: run(*args)),
             ):
-                self.addCleanup(report_4.REPORT_4_JOBS.pop, job_id, None)
+                self.addCleanup(report_4.REPORT_4_JOBS.discard, job_id)
                 files = {"raw_ide_workbook": raw, "previous_ide_workbook": reference}
                 if collabs is not None:
                     files["collabs_csv"] = collabs
@@ -196,8 +196,8 @@ class ReportJobPathTests(unittest.TestCase):
             self.assertIn("requires the Collabs", response.json()["detail"])
             submit.assert_not_called()
             self.assertFalse((Path(temp_dir) / job_id).exists())
-            with report_4.REPORT_4_JOBS_LOCK:
-                self.assertEqual(report_4.REPORT_4_JOBS.pop(job_id)["status"], "failed")
+            self.addCleanup(report_4.REPORT_4_JOBS.discard, job_id)
+            self.assertEqual(report_4.REPORT_4_JOBS.get(job_id)["status"], "failed")
 
     def test_report_1_uses_job_local_input_and_output_paths(self) -> None:
         with TemporaryDirectory() as temp_dir:
@@ -239,8 +239,7 @@ class ReportJobPathTests(unittest.TestCase):
             self.assertEqual(output_path.parent, raw_path.parent.parent.parent)
             self.assertNotEqual(output_path.parent, (app_module.APP_ROOT / app_module.CONVERSION_OUTPUT_DIR).resolve())
             self.assertEqual(output_path.name, "Daily Tracking 28 August 2026.xlsx")
-            with report_1.REPORT_1_JOBS_LOCK:
-                report_1.REPORT_1_JOBS.pop(client_job_id, None)
+            report_1.REPORT_1_JOBS.discard(client_job_id)
 
     def test_report_1_uploads_preserve_refresh_flags_and_download(self) -> None:
         for queued in (True, False):
@@ -264,7 +263,7 @@ class ReportJobPathTests(unittest.TestCase):
                 patch.object(report_1.REPORT_1_EXECUTOR, "submit",
                              side_effect=lambda run, *args: run(*args)),
             ):
-                self.addCleanup(report_1.REPORT_1_JOBS.pop, job_id, None)
+                self.addCleanup(report_1.REPORT_1_JOBS.discard, job_id)
                 inputs = pipeline_uploads()
                 files = {key: inputs[key] for key in ("raw_data", "yesterday_cleaned_data")}
                 route = "/convert/upload" + ("/jobs" if queued else "")
@@ -357,8 +356,7 @@ class ReportJobPathTests(unittest.TestCase):
             self.assertEqual(response.json()["job_id"], client_job_id)
             self.assertEqual(submit.call_args.args[1], client_job_id)
             self.assertEqual(submit.call_args.args[5].name, "Daily Tracking IDE 7 September 2026.xlsx")
-            with report_4.REPORT_4_JOBS_LOCK:
-                report_4.REPORT_4_JOBS.pop(client_job_id, None)
+            report_4.REPORT_4_JOBS.discard(client_job_id)
 
     def test_report_2_and_3_honor_client_job_ids_for_page_resume(self) -> None:
         cases = (
@@ -366,7 +364,6 @@ class ReportJobPathTests(unittest.TestCase):
                 "/convert/report-2/upload/jobs",
                 report_2.REPORT_2_EXECUTOR,
                 report_2.REPORT_2_JOBS,
-                report_2.REPORT_2_JOBS_LOCK,
                 {
                     "tracking_workbook": (
                         "Daily Tracking 7 September 2026.xlsx",
@@ -385,7 +382,6 @@ class ReportJobPathTests(unittest.TestCase):
                 "/convert/report-3/upload/jobs",
                 report_3.REPORT_3_EXECUTOR,
                 report_3.REPORT_3_JOBS,
-                report_3.REPORT_3_JOBS_LOCK,
                 {
                     "tracking_workbook": daily_upload(),
                     "previous_iphone_workbook": iphone_upload(),
@@ -393,7 +389,7 @@ class ReportJobPathTests(unittest.TestCase):
             ),
         )
 
-        for endpoint, executor, jobs, jobs_lock, files in cases:
+        for endpoint, executor, jobs, files in cases:
             with self.subTest(endpoint=endpoint), TemporaryDirectory() as temp_dir:
                 client_job_id = uuid.uuid4().hex
                 client = TestClient(app_module.app)
@@ -406,8 +402,7 @@ class ReportJobPathTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json()["job_id"], client_job_id)
                 self.assertEqual(submit.call_args.args[1], client_job_id)
-                with jobs_lock:
-                    jobs.pop(client_job_id, None)
+                jobs.discard(client_job_id)
 
     def test_pipeline_uses_isolated_input_roles_and_job_local_outputs(self) -> None:
         with TemporaryDirectory() as temp_dir:
@@ -446,8 +441,7 @@ class ReportJobPathTests(unittest.TestCase):
             self.assertEqual(output_dir.name, "pipeline-output")
             self.assertEqual(zip_path.parent, input_root.parent)
             self.assertEqual(zip_path.parent.name, client_job_id)
-            with pipeline.PIPELINE_JOBS_LOCK:
-                pipeline.PIPELINE_JOBS.pop(client_job_id, None)
+            pipeline.PIPELINE_JOBS.discard(client_job_id)
 
     def test_report_2_uploads_preserve_pivot_options_and_download_contract(self) -> None:
         for queued in (True, False):
@@ -472,7 +466,7 @@ class ReportJobPathTests(unittest.TestCase):
                 patch.object(report_2.REPORT_2_EXECUTOR, "submit",
                              side_effect=lambda run, *args: run(*args)),
             ):
-                self.addCleanup(report_2.REPORT_2_JOBS.pop, job_id, None)
+                self.addCleanup(report_2.REPORT_2_JOBS.discard, job_id)
                 inputs = {
                     "tracking_workbook": daily_upload(),
                     "previous_ongoing_workbook": ongoing_upload(),
@@ -507,7 +501,7 @@ class ReportJobPathTests(unittest.TestCase):
             patch.object(app_module, "API_WORK_DIR", Path(temp_dir)),
             patch.object(report_3.REPORT_3_EXECUTOR, "submit") as submit,
         ):
-            self.addCleanup(report_3.REPORT_3_JOBS.pop, job_id, None)
+            self.addCleanup(report_3.REPORT_3_JOBS.discard, job_id)
             page = client.get("/report-3")
             self.assertEqual(page.status_code, 200)
             self.assertIn("/static/report-3.js", page.text)
@@ -526,7 +520,7 @@ class ReportJobPathTests(unittest.TestCase):
             output_path = submit.call_args.args[-1]
             contents = iphone_upload()[1]
             output_path.write_bytes(contents)
-            report_3.set_report_3_job(job_id, status="succeeded", elapsed_seconds=1.5)
+            report_3.REPORT_3_JOBS.update(job_id, status="succeeded", elapsed_seconds=1.5)
             finished = client.get(status_url).json()
             self.assertEqual(finished["elapsed_seconds"], 1.5)
             download = client.get(finished["download_url"])
@@ -567,7 +561,8 @@ class ReportJobPathTests(unittest.TestCase):
                     submit.assert_not_called()
                     run.assert_not_called()
                     if queued:
-                        self.assertEqual(report_3.REPORT_3_JOBS.pop(job_id)["status"], "failed")
+                        self.addCleanup(report_3.REPORT_3_JOBS.discard, job_id)
+                        self.assertEqual(report_3.REPORT_3_JOBS.get(job_id)["status"], "failed")
 
     def test_pipeline_stage_order_defaults_and_zip_download(self) -> None:
         for queued in (True, False):
@@ -596,7 +591,7 @@ class ReportJobPathTests(unittest.TestCase):
                 patch.object(pipeline, "run_iphone_stage", side_effect=lambda daily, ref, out, timeout:
                              record("iPhone", daily, out)),
             ):
-                self.addCleanup(pipeline.PIPELINE_JOBS.pop, job_id, None)
+                self.addCleanup(pipeline.PIPELINE_JOBS.discard, job_id)
                 fields = {"job_id": job_id} if queued else {}
                 route = "/convert/pipeline/upload" + ("/jobs" if queued else "")
                 response = client.post(route, files=pipeline_uploads(), data=fields)
@@ -646,7 +641,7 @@ class ReportJobPathTests(unittest.TestCase):
                         self.assertEqual(
                             response.json()["detail"], f"{field} must be a {extension} file."
                         )
-                        self.assertNotIn(job_id, pipeline.PIPELINE_JOBS)
+                        self.assertIsNone(pipeline.PIPELINE_JOBS.get(job_id))
             save.assert_not_called()
             self.assertEqual(list(Path(temp_dir).iterdir()), [])
 
@@ -671,7 +666,8 @@ class ReportJobPathTests(unittest.TestCase):
                 submit.assert_not_called()
                 run.assert_not_called()
                 if queued:
-                    self.assertEqual(pipeline.PIPELINE_JOBS.pop(job_id)["status"], "failed")
+                    self.addCleanup(pipeline.PIPELINE_JOBS.discard, job_id)
+                    self.assertEqual(pipeline.PIPELINE_JOBS.get(job_id)["status"], "failed")
 
 
 if __name__ == "__main__":

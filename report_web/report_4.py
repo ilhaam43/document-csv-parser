@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import threading
 import uuid
 from asyncio import CancelledError
 from collections.abc import Callable
@@ -25,30 +24,14 @@ from .common import (
     now_seconds,
     save_upload_file,
 )
-from .retention import discard_failed_upload, finish_daily_job
+from .jobs import DAILY_JOB_STORES
+from .retention import discard_failed_upload
 
 
 logger = logging.getLogger(__name__)
-REPORT_4_JOBS: dict[str, dict[str, object]] = {}
-REPORT_4_JOBS_LOCK = threading.Lock()
+REPORT_4_JOBS = DAILY_JOB_STORES["report-4"]
 REPORT_4_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="report-4")
 REPORT_4_EXCEL_TIMEOUT_SECONDS = 25 * 60
-
-
-def set_report_4_job(job_id: str, **updates: object) -> None:
-    with REPORT_4_JOBS_LOCK:
-        job = REPORT_4_JOBS.get(job_id)
-        if not job:
-            return
-        job.update(updates)
-        job["updated_at"] = now_seconds()
-        finish_daily_job(job_id, updates.get("status"))
-
-
-def _get_report_4_job(job_id: str) -> dict[str, object] | None:
-    with REPORT_4_JOBS_LOCK:
-        job = REPORT_4_JOBS.get(job_id)
-        return dict(job) if job else None
 
 
 def create_router(
@@ -67,7 +50,7 @@ def create_router(
         output_path: Path,
         report_date: date,
     ) -> None:
-        set_report_4_job(job_id, status="running", started_at=now_seconds())
+        REPORT_4_JOBS.update(job_id, status="running", started_at=now_seconds())
 
         def work() -> dict[str, object]:
             output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -90,14 +73,14 @@ def create_router(
         result = run_with_excel_watchdog(
             "Report 4",
             job_id,
-            set_report_4_job,
+            REPORT_4_JOBS.update,
             output_path.parent,
             REPORT_4_EXCEL_TIMEOUT_SECONDS,
             work,
         )
         if result is None:
             return
-        set_report_4_job(
+        REPORT_4_JOBS.update(
             job_id,
             status="succeeded",
             completed_at=now_seconds(),
@@ -128,7 +111,7 @@ def create_router(
         except ValueError as exc:
             raise HTTPException(status_code=404, detail="Job not found.") from exc
 
-        job = _get_report_4_job(job_id)
+        job = REPORT_4_JOBS.get(job_id)
         if not job:
             raise HTTPException(status_code=404, detail="Job not found.")
 
@@ -185,15 +168,7 @@ def create_router(
         ):
             raise HTTPException(status_code=400, detail="collabs_csv must be a .csv file.")
         job_id = normalize_upload_job_id(job_id)
-        with REPORT_4_JOBS_LOCK:
-            if job_id in REPORT_4_JOBS:
-                raise HTTPException(status_code=409, detail="Report 4 job already exists.")
-            job_dir = job_directory(job_id)
-            REPORT_4_JOBS[job_id] = {
-                "status": "uploading",
-                "created_at": now_seconds(),
-                "updated_at": now_seconds(),
-            }
+        job_dir = REPORT_4_JOBS.register(job_id, job_directory)
 
         job_dir.mkdir(parents=True, exist_ok=True)
         raw_path = job_input_path(job_dir, "raw-ide", raw_ide_workbook.filename)
@@ -218,11 +193,11 @@ def create_router(
                     )
             resolved_report_date = determine_ide_report_date(None, raw_path)
         except CancelledError:
-            set_report_4_job(job_id, status="failed", completed_at=now_seconds())
+            REPORT_4_JOBS.update(job_id, status="failed", completed_at=now_seconds())
             raise
         except Exception as exc:
             logger.exception("Report 4 upload save failed for job %s", job_id)
-            set_report_4_job(
+            REPORT_4_JOBS.update(
                 job_id,
                 status="failed",
                 completed_at=now_seconds(),
@@ -232,18 +207,15 @@ def create_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         output_path = (job_dir / ide_output_filename(resolved_report_date)).resolve()
-        with REPORT_4_JOBS_LOCK:
-            REPORT_4_JOBS[job_id].update(
-                {
-                    "status": "queued",
-                    "updated_at": now_seconds(),
-                    "raw_ide_workbook_filename": raw_path.name,
-                    "previous_ide_workbook_filename": previous_path.name,
-                    "collabs_csv_filename": collabs_path.name if collabs_path is not None else None,
-                    "report_date": resolved_report_date.isoformat(),
-                    "filename": output_path.name,
-                }
-            )
+        REPORT_4_JOBS.update(
+            job_id,
+            status="queued",
+            raw_ide_workbook_filename=raw_path.name,
+            previous_ide_workbook_filename=previous_path.name,
+            collabs_csv_filename=collabs_path.name if collabs_path is not None else None,
+            report_date=resolved_report_date.isoformat(),
+            filename=output_path.name,
+        )
 
         REPORT_4_EXECUTOR.submit(
             _run_report_4_upload_job,

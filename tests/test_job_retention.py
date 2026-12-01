@@ -58,15 +58,16 @@ class JobRetentionTests(unittest.TestCase):
 
     def test_daily_download_status_retains_no_filenames_or_workbook_details(self):
         job = self.make_job()
-        self.addCleanup(report_4.REPORT_4_JOBS.pop, job.name, None)
-        report_4.REPORT_4_JOBS[job.name] = {
-            "status": "succeeded",
-            "created_at": 1,
-            "updated_at": 2,
-            "filename": "report.xlsx",
-            "stdout": "generator output",
-            "source_warnings": ["details"],
-        }
+        store = report_4.REPORT_4_JOBS
+        self.addCleanup(store.discard, job.name)
+        store.register(job.name, lambda _: job)
+        store.update(
+            job.name,
+            status="succeeded",
+            filename="report.xlsx",
+            stdout="generator output",
+            source_warnings=["details"],
+        )
         with patch.object(app, "API_WORK_DIR", self.root), TestClient(app.app) as client:
             self.assertEqual(client.get(f"/outputs/{job.name}/report.xlsx").status_code, 200)
             status = client.get(f"/jobs/report-4/{job.name}").json()
@@ -74,7 +75,7 @@ class JobRetentionTests(unittest.TestCase):
             self.assertIsNone(status["filename"])
             self.assertFalse(job.exists())
         self.assertEqual(
-            set(report_4.REPORT_4_JOBS[job.name]),
+            set(store.get(job.name)),
             {
                 "status",
                 "created_at",

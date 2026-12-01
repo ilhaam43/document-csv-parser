@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import threading
 import time
 import uuid
 import zipfile
@@ -34,30 +33,14 @@ from .common import (
     now_seconds,
     save_upload_file,
 )
+from .jobs import DAILY_JOB_STORES
 from .retention import finish_daily_job
 
 
 logger = logging.getLogger(__name__)
-PIPELINE_JOBS: dict[str, dict[str, object]] = {}
-PIPELINE_JOBS_LOCK = threading.Lock()
+PIPELINE_JOBS = DAILY_JOB_STORES["pipeline"]
 PIPELINE_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pipeline")
 PIPELINE_EXCEL_TIMEOUT_SECONDS = 60 * 60
-
-
-def set_pipeline_job(job_id: str, **updates: object) -> None:
-    with PIPELINE_JOBS_LOCK:
-        job = PIPELINE_JOBS.get(job_id)
-        if not job:
-            return
-        job.update(updates)
-        job["updated_at"] = now_seconds()
-        finish_daily_job(job_id, updates.get("status"))
-
-
-def _get_pipeline_job(job_id: str) -> dict[str, object] | None:
-    with PIPELINE_JOBS_LOCK:
-        job = PIPELINE_JOBS.get(job_id)
-        return dict(job) if job else None
 
 
 class _PipelineUpload(NamedTuple):
@@ -212,7 +195,7 @@ def create_router(
         refresh_template: bool,
         ongoing_with_pivot: bool,
     ) -> None:
-        set_pipeline_job(job_id, status="running", started_at=now_seconds())
+        PIPELINE_JOBS.update(job_id, status="running", started_at=now_seconds())
 
         def work() -> dict[str, object]:
             result = _run_pipeline_conversion(
@@ -231,14 +214,14 @@ def create_router(
         result = run_with_excel_watchdog(
             "Daily Pipeline",
             job_id,
-            set_pipeline_job,
+            PIPELINE_JOBS.update,
             pipeline_zip_path.parent,
             PIPELINE_EXCEL_TIMEOUT_SECONDS,
             work,
         )
         if result is None:
             return
-        set_pipeline_job(
+        PIPELINE_JOBS.update(
             job_id,
             status="succeeded",
             completed_at=now_seconds(),
@@ -263,7 +246,7 @@ def create_router(
         except ValueError as exc:
             raise HTTPException(status_code=404, detail="Job not found.") from exc
 
-        job = _get_pipeline_job(job_id)
+        job = PIPELINE_JOBS.get(job_id)
         if not job:
             raise HTTPException(status_code=404, detail="Job not found.")
 
@@ -314,15 +297,7 @@ def create_router(
 
         job_id = normalize_upload_job_id(job_id)
 
-        with PIPELINE_JOBS_LOCK:
-            if job_id in PIPELINE_JOBS:
-                raise HTTPException(status_code=409, detail="Pipeline job already exists.")
-            job_dir = job_directory(job_id)
-            PIPELINE_JOBS[job_id] = {
-                "status": "uploading",
-                "created_at": now_seconds(),
-                "updated_at": now_seconds(),
-            }
+        job_dir = PIPELINE_JOBS.register(job_id, job_directory)
 
         input_paths = _pipeline_input_paths(job_dir, uploads)
         output_dir = (job_dir / "pipeline-output").resolve()
@@ -331,12 +306,12 @@ def create_router(
         try:
             await _save_and_validate_inputs(uploads, input_paths, refresh_template)
         except CancelledError:
-            set_pipeline_job(job_id, status="failed", completed_at=now_seconds())
+            PIPELINE_JOBS.update(job_id, status="failed", completed_at=now_seconds())
             raise
         except Exception as exc:
             if not isinstance(exc, InputValidationError):
                 logger.exception("Pipeline upload preparation failed for job %s", job_id)
-            set_pipeline_job(
+            PIPELINE_JOBS.update(
                 job_id,
                 status="failed",
                 completed_at=now_seconds(),
@@ -348,17 +323,14 @@ def create_router(
             f"{upload.field}_filename": path.name
             for upload, path in zip(uploads, input_paths, strict=True)
         }
-        with PIPELINE_JOBS_LOCK:
-            PIPELINE_JOBS[job_id].update(
-                {
-                    "status": "queued",
-                    "updated_at": now_seconds(),
-                    **input_filenames,
-                    "filename": pipeline_zip_path.name,
-                    "refresh_template": refresh_template,
-                    "ongoing_with_pivot": ongoing_with_pivot,
-                }
-            )
+        PIPELINE_JOBS.update(
+            job_id,
+            status="queued",
+            **input_filenames,
+            filename=pipeline_zip_path.name,
+            refresh_template=refresh_template,
+            ongoing_with_pivot=ongoing_with_pivot,
+        )
 
         PIPELINE_EXECUTOR.submit(
             _run_pipeline_upload_job,

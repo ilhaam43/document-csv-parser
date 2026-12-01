@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from report_excel.automation_lock import excel_process_lock as _excel_process_lock
 from report_web import email, pipeline, report_1, report_2, report_3, report_4, retention
 from report_web.common import now_seconds as _now_seconds
+from report_web.jobs import DAILY_JOB_STORES
 from weekly import api as weekly_api
 from weekly.api import router as weekly_router
 
@@ -133,50 +134,19 @@ def _sweep_web_jobs() -> None:
     retention.sweep(APP_ROOT / API_WORK_DIR, on_expire=_mark_job_expired)
     retention.sweep(weekly_api.JOB_ROOT)
     cutoff = _now_seconds() - retention.retention_seconds("FAILED", 3600)
-    for jobs, lock in _daily_job_stores():
-        with lock:
-            stale_statuses = [
-                job_id
-                for job_id, job in jobs.items()
-                if job["updated_at"] <= cutoff
-                and (
-                    job.get("downloaded")
-                    or (job["status"] == "failed" and not _api_job_directory(job_id).exists())
-                )
-            ]
-            for job_id in stale_statuses:
-                del jobs[job_id]
-
-
-def _daily_job_stores():
-    return (
-        (report_1.REPORT_1_JOBS, report_1.REPORT_1_JOBS_LOCK),
-        (report_2.REPORT_2_JOBS, report_2.REPORT_2_JOBS_LOCK),
-        (report_3.REPORT_3_JOBS, report_3.REPORT_3_JOBS_LOCK),
-        (report_4.REPORT_4_JOBS, report_4.REPORT_4_JOBS_LOCK),
-        (pipeline.PIPELINE_JOBS, pipeline.PIPELINE_JOBS_LOCK),
-    )
+    for store in DAILY_JOB_STORES.values():
+        store.prune(cutoff, _api_job_directory)
 
 
 def _mark_job_expired(job_id: str) -> None:
-    for jobs, lock in _daily_job_stores():
-        with lock:
-            if not _api_job_directory(job_id).exists():
-                jobs.pop(job_id, None)
+    for store in DAILY_JOB_STORES.values():
+        store.expire(job_id, _api_job_directory)
 
 
 def _mark_job_downloaded(job_id: str) -> None:
     now = _now_seconds()
-    for jobs, lock in _daily_job_stores():
-        with lock:
-            if (job := jobs.get(job_id)) is not None:
-                jobs[job_id] = {
-                    "status": "succeeded",
-                    "created_at": job["created_at"],
-                    "updated_at": now,
-                    "downloaded": True,
-                    "downloaded_at": now,
-                }
+    for store in DAILY_JOB_STORES.values():
+        store.mark_downloaded(job_id, now)
 
 
 def _terminate_excel_processes(reason: str) -> None:

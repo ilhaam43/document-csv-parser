@@ -3,7 +3,6 @@ from __future__ import annotations
 import contextlib
 import io
 import logging
-import threading
 import time
 import uuid
 from asyncio import CancelledError
@@ -34,12 +33,12 @@ from .common import (
     now_seconds,
     save_upload_file,
 )
+from .jobs import DAILY_JOB_STORES
 from .retention import finish_daily_job
 
 
 logger = logging.getLogger(__name__)
-REPORT_1_JOBS: dict[str, dict[str, object]] = {}
-REPORT_1_JOBS_LOCK = threading.Lock()
+REPORT_1_JOBS = DAILY_JOB_STORES["report-1"]
 REPORT_1_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="report-1")
 REPORT_1_EXCEL_TIMEOUT_SECONDS = 25 * 60
 
@@ -56,22 +55,6 @@ class ConvertPathRequest(BaseModel):
     infer_types: bool = False
     combine: bool = False
     refresh_template: bool = False
-
-
-def set_report_1_job(job_id: str, **updates: object) -> None:
-    with REPORT_1_JOBS_LOCK:
-        job = REPORT_1_JOBS.get(job_id)
-        if not job:
-            return
-        job.update(updates)
-        job["updated_at"] = now_seconds()
-        finish_daily_job(job_id, updates.get("status"))
-
-
-def _get_report_1_job(job_id: str) -> dict[str, object] | None:
-    with REPORT_1_JOBS_LOCK:
-        job = REPORT_1_JOBS.get(job_id)
-        return dict(job) if job else None
 
 
 def create_router(
@@ -150,7 +133,7 @@ def create_router(
         output_path: Path,
         conversion_request: ConvertPathRequest,
     ) -> None:
-        set_report_1_job(job_id, status="running", started_at=now_seconds())
+        REPORT_1_JOBS.update(job_id, status="running", started_at=now_seconds())
 
         def work() -> dict[str, object]:
             result = run_daily_stage(
@@ -176,14 +159,14 @@ def create_router(
         result = run_with_excel_watchdog(
             "Report 1",
             job_id,
-            set_report_1_job,
+            REPORT_1_JOBS.update,
             output_path.parent,
             REPORT_1_EXCEL_TIMEOUT_SECONDS,
             work,
         )
         if result is None:
             return
-        set_report_1_job(
+        REPORT_1_JOBS.update(
             job_id,
             status="succeeded",
             completed_at=now_seconds(),
@@ -206,7 +189,7 @@ def create_router(
         except ValueError as exc:
             raise HTTPException(status_code=404, detail="Job not found.") from exc
 
-        job = _get_report_1_job(job_id)
+        job = REPORT_1_JOBS.get(job_id)
         if not job:
             raise HTTPException(status_code=404, detail="Job not found.")
 
@@ -266,15 +249,7 @@ def create_router(
             )
 
         job_id = normalize_upload_job_id(job_id)
-        with REPORT_1_JOBS_LOCK:
-            if job_id in REPORT_1_JOBS:
-                raise HTTPException(status_code=409, detail="Report 1 job already exists.")
-            job_dir = job_directory(job_id)
-            REPORT_1_JOBS[job_id] = {
-                "status": "uploading",
-                "created_at": now_seconds(),
-                "updated_at": now_seconds(),
-            }
+        job_dir = REPORT_1_JOBS.register(job_id, job_directory)
 
         job_dir.mkdir(parents=True, exist_ok=True)
         input_path = job_input_path(job_dir, "raw-data", raw_data.filename)
@@ -288,11 +263,11 @@ def create_router(
             await save_upload_file(raw_data, input_path)
             await save_upload_file(yesterday_cleaned_data, lookup_workbook_path)
         except CancelledError:
-            set_report_1_job(job_id, status="failed", completed_at=now_seconds())
+            REPORT_1_JOBS.update(job_id, status="failed", completed_at=now_seconds())
             raise
         except Exception as exc:
             logger.exception("Report 1 upload save failed for job %s", job_id)
-            set_report_1_job(
+            REPORT_1_JOBS.update(
                 job_id,
                 status="failed",
                 completed_at=now_seconds(),
@@ -313,17 +288,14 @@ def create_router(
             refresh_template=refresh_template,
         )
 
-        with REPORT_1_JOBS_LOCK:
-            REPORT_1_JOBS[job_id].update(
-                {
-                    "status": "queued",
-                    "updated_at": now_seconds(),
-                    "raw_data_filename": input_path.name,
-                    "yesterday_cleaned_data_filename": lookup_workbook_path.name,
-                    "filename": output_path.name,
-                    "refresh_template": refresh_template,
-                }
-            )
+        REPORT_1_JOBS.update(
+            job_id,
+            status="queued",
+            raw_data_filename=input_path.name,
+            yesterday_cleaned_data_filename=lookup_workbook_path.name,
+            filename=output_path.name,
+            refresh_template=refresh_template,
+        )
 
         REPORT_1_EXECUTOR.submit(
             _run_report_1_upload_job,

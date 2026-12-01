@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import threading
 import uuid
 from asyncio import CancelledError
 from collections.abc import Callable
@@ -23,30 +22,14 @@ from .common import (
     now_seconds,
     save_upload_file,
 )
+from .jobs import DAILY_JOB_STORES
 from .retention import finish_daily_job
 
 
 logger = logging.getLogger(__name__)
-REPORT_3_JOBS: dict[str, dict[str, object]] = {}
-REPORT_3_JOBS_LOCK = threading.Lock()
+REPORT_3_JOBS = DAILY_JOB_STORES["report-3"]
 REPORT_3_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="report-3")
 REPORT_3_EXCEL_TIMEOUT_SECONDS = 25 * 60
-
-
-def set_report_3_job(job_id: str, **updates: object) -> None:
-    with REPORT_3_JOBS_LOCK:
-        job = REPORT_3_JOBS.get(job_id)
-        if not job:
-            return
-        job.update(updates)
-        job["updated_at"] = now_seconds()
-        finish_daily_job(job_id, updates.get("status"))
-
-
-def _get_report_3_job(job_id: str) -> dict[str, object] | None:
-    with REPORT_3_JOBS_LOCK:
-        job = REPORT_3_JOBS.get(job_id)
-        return dict(job) if job else None
 
 
 def create_router(
@@ -64,7 +47,7 @@ def create_router(
         reference_path: Path,
         output_path: Path,
     ) -> None:
-        set_report_3_job(job_id, status="running", started_at=now_seconds())
+        REPORT_3_JOBS.update(job_id, status="running", started_at=now_seconds())
 
         def work() -> dict[str, object]:
             output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -83,14 +66,14 @@ def create_router(
         result = run_with_excel_watchdog(
             "Report 3",
             job_id,
-            set_report_3_job,
+            REPORT_3_JOBS.update,
             output_path.parent,
             REPORT_3_EXCEL_TIMEOUT_SECONDS,
             work,
         )
         if result is None:
             return
-        set_report_3_job(
+        REPORT_3_JOBS.update(
             job_id,
             status="succeeded",
             completed_at=now_seconds(),
@@ -112,7 +95,7 @@ def create_router(
         except ValueError as exc:
             raise HTTPException(status_code=404, detail="Job not found.") from exc
 
-        job = _get_report_3_job(job_id)
+        job = REPORT_3_JOBS.get(job_id)
         if not job:
             raise HTTPException(status_code=404, detail="Job not found.")
 
@@ -155,15 +138,7 @@ def create_router(
             )
 
         job_id = normalize_upload_job_id(job_id)
-        with REPORT_3_JOBS_LOCK:
-            if job_id in REPORT_3_JOBS:
-                raise HTTPException(status_code=409, detail="Report 3 job already exists.")
-            job_dir = job_directory(job_id)
-            REPORT_3_JOBS[job_id] = {
-                "status": "uploading",
-                "created_at": now_seconds(),
-                "updated_at": now_seconds(),
-            }
+        job_dir = REPORT_3_JOBS.register(job_id, job_directory)
 
         job_dir.mkdir(parents=True, exist_ok=True)
         tracking_path = job_input_path(job_dir, "daily-tracking", tracking_workbook.filename)
@@ -177,12 +152,12 @@ def create_router(
             await run_in_threadpool(validate_report_3_inputs, tracking_path, reference_path)
             output_path = (job_dir / iphone_default_output_path(tracking_path).name).resolve()
         except CancelledError:
-            set_report_3_job(job_id, status="failed", completed_at=now_seconds())
+            REPORT_3_JOBS.update(job_id, status="failed", completed_at=now_seconds())
             raise
         except Exception as exc:
             if not isinstance(exc, InputValidationError):
                 logger.exception("Report 3 upload preparation failed for job %s", job_id)
-            set_report_3_job(
+            REPORT_3_JOBS.update(
                 job_id,
                 status="failed",
                 completed_at=now_seconds(),
@@ -190,16 +165,13 @@ def create_router(
             )
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        with REPORT_3_JOBS_LOCK:
-            REPORT_3_JOBS[job_id].update(
-                {
-                    "status": "queued",
-                    "updated_at": now_seconds(),
-                    "tracking_workbook_filename": tracking_path.name,
-                    "previous_iphone_workbook_filename": reference_path.name,
-                    "filename": output_path.name,
-                }
-            )
+        REPORT_3_JOBS.update(
+            job_id,
+            status="queued",
+            tracking_workbook_filename=tracking_path.name,
+            previous_iphone_workbook_filename=reference_path.name,
+            filename=output_path.name,
+        )
 
         REPORT_3_EXECUTOR.submit(
             _run_report_3_upload_job,

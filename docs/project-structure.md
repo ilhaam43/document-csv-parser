@@ -16,6 +16,10 @@
 - `report_web/` holds the Report 1 through 4 and Pipeline routes, job handling,
   and shared upload helpers. Reports 1 through 3 submit the same Excel stages
   as the Daily Pipeline. Report 1 also owns the legacy `/convert/path` API.
+- `report_web/jobs.py` owns in-memory status for Daily and Pipeline. Each route
+  keeps its own store and executor; `report_web/retention.py` manages on-disk
+  cleanup and downloads. Weekly keeps its separate on-disk Catalyst job state
+  in `weekly/api.py`.
 - `pipeline_stage_runner.py` runs the daily, ongoing, iPhone, and IDE generator
   stages in isolated processes. `daily_input_validation.py` validates Report 3
   and Pipeline uploads before Excel starts.
