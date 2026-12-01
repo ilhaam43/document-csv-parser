@@ -74,10 +74,15 @@ The API retains the legacy default `output_services=mobile` and accepts
 PPT templates are required by the web form, but remain optional for direct API
 clients that need Excel only. Audit files
 (`audit.json`, `exceptions.csv`, `review-decisions.csv`, and
-`bq-source-decisions.csv`) remain in the job's server-side `output/` directory.
-Uploaded correction and review files remain in `input/`; they are not included
-in the report ZIP. Downloading an older completed job also repackages its
-existing reports without internal files, without recalculating report data.
+`bq-source-decisions.csv`) are stored temporarily in the job's server-side
+`output/` directory. Uploaded correction and review files are stored in `input/`;
+they are not included in the report ZIP. Download exceptions before the final
+ZIP if needed. A complete final ZIP response removes the entire job, including
+inputs, review, and audit files. Downloading a review CSV does not close the job.
+Downloading an older completed job repackages its reports without internal files
+or recalculating data, then removes that job on successful transfer. See
+[Temporary Web Job Retention](windows-server-public-deployment.md#temporary-web-job-retention)
+for expiration settings.
 The audit records remaining unresolved Catalyst statuses and the web shows a
 warning if any remain; a generated report is not proof that all reviews were
 completed.

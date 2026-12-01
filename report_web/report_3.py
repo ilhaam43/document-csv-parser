@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import threading
 import uuid
+from asyncio import CancelledError
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -22,6 +23,7 @@ from .common import (
     now_seconds,
     save_upload_file,
 )
+from .retention import finish_daily_job
 
 
 logger = logging.getLogger(__name__)
@@ -38,6 +40,7 @@ def set_report_3_job(job_id: str, **updates: object) -> None:
             return
         job.update(updates)
         job["updated_at"] = now_seconds()
+        finish_daily_job(job_id, updates.get("status"))
 
 
 def _get_report_3_job(job_id: str) -> dict[str, object] | None:
@@ -155,13 +158,13 @@ def create_router(
         with REPORT_3_JOBS_LOCK:
             if job_id in REPORT_3_JOBS:
                 raise HTTPException(status_code=409, detail="Report 3 job already exists.")
+            job_dir = job_directory(job_id)
             REPORT_3_JOBS[job_id] = {
                 "status": "uploading",
                 "created_at": now_seconds(),
                 "updated_at": now_seconds(),
             }
 
-        job_dir = job_directory(job_id)
         job_dir.mkdir(parents=True, exist_ok=True)
         tracking_path = job_input_path(job_dir, "daily-tracking", tracking_workbook.filename)
         reference_path = job_input_path(
@@ -173,6 +176,9 @@ def create_router(
             await save_upload_file(previous_iphone_workbook, reference_path)
             await run_in_threadpool(validate_report_3_inputs, tracking_path, reference_path)
             output_path = (job_dir / iphone_default_output_path(tracking_path).name).resolve()
+        except CancelledError:
+            set_report_3_job(job_id, status="failed", completed_at=now_seconds())
+            raise
         except Exception as exc:
             if not isinstance(exc, InputValidationError):
                 logger.exception("Report 3 upload preparation failed for job %s", job_id)
@@ -254,11 +260,16 @@ def create_router(
                 REPORT_3_EXCEL_TIMEOUT_SECONDS,
             )
             result = {"elapsed_seconds": round(stage_result.elapsed_seconds, 3)}
+        except CancelledError:
+            finish_daily_job(job_dir.name, "failed")
+            raise
         except Exception as exc:
+            finish_daily_job(job_dir.name, "failed")
             if not isinstance(exc, InputValidationError):
                 logger.exception("Report 3 upload conversion failed for job %s", job_dir.name)
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+        finish_daily_job(job_dir.name, "succeeded")
         return {
             "success": True,
             "message": "Report 3 iPhone workbook generated successfully.",

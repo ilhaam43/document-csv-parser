@@ -433,15 +433,11 @@ class WeeklyApiTests(unittest.TestCase):
             self.assertEqual(status["status"], "succeeded")
             self.assertIn("2 Catalyst statuses remain unresolved", status["warnings"][0])
             self.assertIn("SLIDE GH MEETING", status["warnings"][1])
-            download = self.client.get(status["download_url"])
-            self.assertEqual(download.status_code, 200)
             expected_files = [
                 "Master Raw Mobile Service - W38 2026 old format.xlsx",
                 "Master Raw Mobile Service - W38 2026.xlsx",
             ]
             self.assertEqual(status["output_files"], expected_files)
-            with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
-                self.assertEqual(archive.namelist(), expected_files)
             with zipfile.ZipFile(job_dir / "weekly-mobile-output.zip") as archive:
                 self.assertEqual(archive.namelist(), expected_files)
             for name in ("audit.json", "exceptions.csv", "review-decisions.csv", "bq-source-decisions.csv"):
@@ -450,6 +446,12 @@ class WeeklyApiTests(unittest.TestCase):
             self.assertTrue((job_dir / "input" / "slide-review-upload.csv").is_file())
             self.assertEqual(self.client.get(status["final_exceptions_url"]).status_code, 200)
             self.assertEqual(json.loads((job_dir / "job.json").read_text())["status"], "succeeded")
+            download = self.client.get(status["download_url"])
+            self.assertEqual(download.status_code, 200)
+            with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+                self.assertEqual(archive.namelist(), expected_files)
+            self.assertFalse(job_dir.exists())
+            self.assertEqual(self.client.get(f"/api/weekly/jobs/{job_id}").status_code, 404)
 
     def test_download_cleans_legacy_archives_without_regenerating_reports(self) -> None:
         for with_ppt in (False, True):
@@ -476,6 +478,7 @@ class WeeklyApiTests(unittest.TestCase):
                     job_id, status="succeeded",
                     output_files=[*expected_files, "audit.json", "approved-corrections.csv"],
                 )
+                (job_dir / ".retention.json").unlink()
                 status = self.client.get(f"/api/weekly/jobs/{job_id}").json()
                 self.assertEqual(status["output_files"], expected_files)
                 with (
@@ -492,10 +495,9 @@ class WeeklyApiTests(unittest.TestCase):
                     self.assertEqual(archive.namelist(), expected_files)
                     for name in expected_files:
                         self.assertEqual(archive.read(name), name.encode("utf-8"))
-                self.assertEqual((output / "audit.json").read_text(), "original audit")
-                self.assertEqual((job_dir / "input" / "approved.csv").read_text(), "original review")
+                self.assertFalse(job_dir.exists())
                 with patch.object(weekly_api, "_write_report_archive") as writer:
-                    self.assertEqual(self.client.get(status["download_url"]).status_code, 200)
+                    self.assertEqual(self.client.get(status["download_url"]).status_code, 404)
                 writer.assert_not_called()
 
     def test_legacy_download_refuses_audit_only_archive_when_reports_are_missing(self) -> None:

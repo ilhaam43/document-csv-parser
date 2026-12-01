@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import logging
-import shutil
 import threading
 import uuid
+from asyncio import CancelledError
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
@@ -25,6 +25,7 @@ from .common import (
     now_seconds,
     save_upload_file,
 )
+from .retention import discard_failed_upload, finish_daily_job
 
 
 logger = logging.getLogger(__name__)
@@ -41,6 +42,7 @@ def set_report_4_job(job_id: str, **updates: object) -> None:
             return
         job.update(updates)
         job["updated_at"] = now_seconds()
+        finish_daily_job(job_id, updates.get("status"))
 
 
 def _get_report_4_job(job_id: str) -> dict[str, object] | None:
@@ -186,13 +188,13 @@ def create_router(
         with REPORT_4_JOBS_LOCK:
             if job_id in REPORT_4_JOBS:
                 raise HTTPException(status_code=409, detail="Report 4 job already exists.")
+            job_dir = job_directory(job_id)
             REPORT_4_JOBS[job_id] = {
                 "status": "uploading",
                 "created_at": now_seconds(),
                 "updated_at": now_seconds(),
             }
 
-        job_dir = job_directory(job_id)
         job_dir.mkdir(parents=True, exist_ok=True)
         raw_path = job_input_path(job_dir, "raw-ide", raw_ide_workbook.filename)
         previous_path = job_input_path(job_dir, "ide-reference", previous_ide_workbook.filename)
@@ -215,6 +217,9 @@ def create_router(
                         "Legacy IDE Dashboard requires the Collabs OTC/MRC CSV. IDE List exports do not."
                     )
             resolved_report_date = determine_ide_report_date(None, raw_path)
+        except CancelledError:
+            set_report_4_job(job_id, status="failed", completed_at=now_seconds())
+            raise
         except Exception as exc:
             logger.exception("Report 4 upload save failed for job %s", job_id)
             set_report_4_job(
@@ -223,7 +228,7 @@ def create_router(
                 completed_at=now_seconds(),
                 error=str(exc),
             )
-            shutil.rmtree(job_dir, ignore_errors=True)
+            discard_failed_upload(job_dir)
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         output_path = (job_dir / ide_output_filename(resolved_report_date)).resolve()

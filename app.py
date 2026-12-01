@@ -1,23 +1,22 @@
 ﻿from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import os
-import shutil
 import subprocess
 import threading
-import time
 import uuid
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.background import BackgroundTask
 
 from report_excel.automation_lock import excel_process_lock as _excel_process_lock
-from report_web import email, pipeline, report_1, report_2, report_3, report_4
+from report_web import email, pipeline, report_1, report_2, report_3, report_4, retention
 from report_web.common import now_seconds as _now_seconds
+from weekly import api as weekly_api
 from weekly.api import router as weekly_router
 
 
@@ -53,9 +52,35 @@ ensure_runtime_directories()
 
 EXCEL_COM_LOCK = threading.RLock()
 
+
+@contextlib.asynccontextmanager
+async def app_lifespan(_app):
+    interval = retention.retention_seconds("SWEEP", 15 * 60)
+    stop = asyncio.Event()
+
+    async def cleanup_loop():
+        while not stop.is_set():
+            try:
+                await asyncio.to_thread(_sweep_web_jobs)
+            except Exception:
+                logger.exception("Temporary web job cleanup failed")
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=interval)
+            except TimeoutError:
+                pass
+
+    task = asyncio.create_task(cleanup_loop())
+    try:
+        yield
+    finally:
+        stop.set()
+        await task
+
+
 app = FastAPI(
     title="Report CSV Parser API",
     version="1.0.0",
+    lifespan=app_lifespan,
 )
 app.mount("/static", StaticFiles(directory=APP_ROOT / "static"), name="static")
 app.mount("/screenshots", StaticFiles(directory=SCREENSHOT_DIR), name="screenshots")
@@ -94,19 +119,64 @@ def _run_locked_excel_stage(stage_callable, timeout_seconds: int, *args):
 
 
 def _api_job_directory(job_id: str) -> Path:
-    return (APP_ROOT / API_WORK_DIR / job_id).resolve()
+    return (APP_ROOT / API_WORK_DIR).resolve() / job_id
+
+
+def _start_api_job_directory(job_id: str) -> Path:
+    try:
+        return retention.start_daily_job(APP_ROOT / API_WORK_DIR, job_id)
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail="Web job already exists.") from exc
+
+
+def _sweep_web_jobs() -> None:
+    retention.sweep(APP_ROOT / API_WORK_DIR, on_expire=_mark_job_expired)
+    retention.sweep(weekly_api.JOB_ROOT)
+    cutoff = _now_seconds() - retention.retention_seconds("FAILED", 3600)
+    for jobs, lock in _daily_job_stores():
+        with lock:
+            stale_statuses = [
+                job_id
+                for job_id, job in jobs.items()
+                if job["updated_at"] <= cutoff
+                and (
+                    job.get("downloaded")
+                    or (job["status"] == "failed" and not _api_job_directory(job_id).exists())
+                )
+            ]
+            for job_id in stale_statuses:
+                del jobs[job_id]
+
+
+def _daily_job_stores():
+    return (
+        (report_1.REPORT_1_JOBS, report_1.REPORT_1_JOBS_LOCK),
+        (report_2.REPORT_2_JOBS, report_2.REPORT_2_JOBS_LOCK),
+        (report_3.REPORT_3_JOBS, report_3.REPORT_3_JOBS_LOCK),
+        (report_4.REPORT_4_JOBS, report_4.REPORT_4_JOBS_LOCK),
+        (pipeline.PIPELINE_JOBS, pipeline.PIPELINE_JOBS_LOCK),
+    )
+
+
+def _mark_job_expired(job_id: str) -> None:
+    for jobs, lock in _daily_job_stores():
+        with lock:
+            if not _api_job_directory(job_id).exists():
+                jobs.pop(job_id, None)
 
 
 def _mark_job_downloaded(job_id: str) -> None:
-    updates = {
-        "downloaded": True,
-        "downloaded_at": _now_seconds(),
-    }
-    report_1.set_report_1_job(job_id, **updates)
-    report_2.set_report_2_job(job_id, **updates)
-    report_3.set_report_3_job(job_id, **updates)
-    report_4.set_report_4_job(job_id, **updates)
-    pipeline.set_pipeline_job(job_id, **updates)
+    now = _now_seconds()
+    for jobs, lock in _daily_job_stores():
+        with lock:
+            if (job := jobs.get(job_id)) is not None:
+                jobs[job_id] = {
+                    "status": "succeeded",
+                    "created_at": job["created_at"],
+                    "updated_at": now,
+                    "downloaded": True,
+                    "downloaded_at": now,
+                }
 
 
 def _terminate_excel_processes(reason: str) -> None:
@@ -136,29 +206,6 @@ def _cleanup_excel_lock_markers(directory: Path) -> None:
         logger.warning("Could not scan Excel lock markers in %s", directory, exc_info=True)
 
 
-def _delete_job_dir_after_download(job_id: str, job_dir: Path) -> None:
-    api_root = (APP_ROOT / API_WORK_DIR).resolve()
-    resolved_job_dir = job_dir.resolve()
-    if resolved_job_dir.parent != api_root:
-        logger.error("Refusing to delete unexpected download directory: %s", resolved_job_dir)
-        return
-
-    _mark_job_downloaded(job_id)
-    for attempt in range(1, 9):
-        try:
-            _cleanup_excel_lock_markers(resolved_job_dir)
-            shutil.rmtree(resolved_job_dir)
-            logger.info("Deleted job directory after download: %s", resolved_job_dir)
-            return
-        except FileNotFoundError:
-            return
-        except Exception:
-            if attempt == 8:
-                logger.exception("Could not delete job directory after download: %s", resolved_job_dir)
-                return
-            time.sleep(1.5)
-
-
 def _run_with_excel_watchdog(
     job_label: str,
     job_id: str,
@@ -186,7 +233,7 @@ def _run_with_excel_watchdog(
         _terminate_excel_processes(f"after {job_label} job {job_id} timed out")
 
     try:
-        with EXCEL_COM_LOCK:
+        with retention.working(cleanup_dir), EXCEL_COM_LOCK:
             with _excel_process_lock(timeout_seconds):
                 timeout_timer = threading.Timer(timeout_seconds, expire_job)
                 timeout_timer.daemon = True
@@ -253,14 +300,15 @@ def health() -> dict[str, str]:
 
 
 @app.get("/outputs/{job_id}/{filename}")
+@app.head("/outputs/{job_id}/{filename}", include_in_schema=False)
 def download_output(job_id: str, filename: str) -> FileResponse:
     try:
-        uuid.UUID(job_id)
+        job_id = uuid.UUID(job_id).hex
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Output file not found.") from exc
 
     safe_filename = Path(filename).name
-    if safe_filename != filename:
+    if safe_filename != filename or Path(filename).suffix.lower() not in {".xlsx", ".zip"}:
         raise HTTPException(status_code=404, detail="Output file not found.")
 
     job_dir = _api_job_directory(job_id)
@@ -273,11 +321,14 @@ def download_output(job_id: str, filename: str) -> FileResponse:
         if output_path.suffix.lower() == ".zip"
         else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
-    return FileResponse(
+    return retention.JobFileResponse(
         output_path,
         media_type=media_type,
         filename=output_path.name,
-        background=BackgroundTask(_delete_job_dir_after_download, job_id, job_dir),
+        job=job_dir,
+        final=True,
+        on_download=lambda: _mark_job_downloaded(job_id),
+        expired_detail="Output file not found.",
     )
 
 
@@ -285,7 +336,7 @@ app.include_router(
     report_1.create_router(
         app_root=APP_ROOT,
         frontend_page=frontend_page,
-        job_directory=_api_job_directory,
+        job_directory=_start_api_job_directory,
         initialized_com_thread=_initialized_com_thread,
         run_locked_excel_stage=_run_locked_excel_stage,
         run_with_excel_watchdog=_run_with_excel_watchdog,
@@ -296,7 +347,7 @@ for report in (report_2, report_3):
     app.include_router(
         report.create_router(
             frontend_page=frontend_page,
-            job_directory=_api_job_directory,
+            job_directory=_start_api_job_directory,
             run_locked_excel_stage=_run_locked_excel_stage,
             run_with_excel_watchdog=_run_with_excel_watchdog,
         )
@@ -305,7 +356,7 @@ for report in (report_2, report_3):
 app.include_router(
     report_4.create_router(
         frontend_page=frontend_page,
-        job_directory=_api_job_directory,
+        job_directory=_start_api_job_directory,
         run_with_excel_watchdog=_run_with_excel_watchdog,
     )
 )
@@ -313,7 +364,7 @@ app.include_router(
 app.include_router(
     pipeline.create_router(
         frontend_page=frontend_page,
-        job_directory=_api_job_directory,
+        job_directory=_start_api_job_directory,
         locked_excel=_locked_excel,
         run_with_excel_watchdog=_run_with_excel_watchdog,
     )

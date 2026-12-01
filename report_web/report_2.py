@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import threading
 import uuid
+from asyncio import CancelledError
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -23,6 +24,7 @@ from .common import (
     now_seconds,
     save_upload_file,
 )
+from .retention import finish_daily_job
 
 
 logger = logging.getLogger(__name__)
@@ -39,6 +41,7 @@ def set_report_2_job(job_id: str, **updates: object) -> None:
             return
         job.update(updates)
         job["updated_at"] = now_seconds()
+        finish_daily_job(job_id, updates.get("status"))
 
 
 def _get_report_2_job(job_id: str) -> dict[str, object] | None:
@@ -169,13 +172,13 @@ def create_router(
         with REPORT_2_JOBS_LOCK:
             if job_id in REPORT_2_JOBS:
                 raise HTTPException(status_code=409, detail="Report 2 job already exists.")
+            job_dir = job_directory(job_id)
             REPORT_2_JOBS[job_id] = {
                 "status": "uploading",
                 "created_at": now_seconds(),
                 "updated_at": now_seconds(),
             }
 
-        job_dir = job_directory(job_id)
         job_dir.mkdir(parents=True, exist_ok=True)
         tracking_path = job_input_path(job_dir, "daily-tracking", tracking_workbook.filename)
         log_path = job_input_path(job_dir, "log-update", log_update_status.filename)
@@ -189,6 +192,9 @@ def create_router(
             await save_upload_file(tracking_workbook, tracking_path)
             await save_upload_file(log_update_status, log_path)
             await save_upload_file(previous_ongoing_workbook, previous_ongoing_path)
+        except CancelledError:
+            set_report_2_job(job_id, status="failed", completed_at=now_seconds())
+            raise
         except Exception as exc:
             logger.exception("Report 2 upload save failed for job %s", job_id)
             set_report_2_job(
@@ -289,10 +295,15 @@ def create_router(
                 REPORT_2_EXCEL_TIMEOUT_SECONDS,
             )
             result = {"elapsed_seconds": round(stage_result.elapsed_seconds, 3)}
+        except CancelledError:
+            finish_daily_job(job_dir.name, "failed")
+            raise
         except Exception as exc:
+            finish_daily_job(job_dir.name, "failed")
             logger.exception("Report 2 upload conversion failed for job %s", job_dir.name)
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+        finish_daily_job(job_dir.name, "succeeded")
         return {
             "success": True,
             "message": "Report 2 workbook generated successfully.",

@@ -7,16 +7,18 @@ import hashlib
 import itertools
 import json
 import logging
-import threading
 import time
 import uuid
 import zipfile
+from asyncio import CancelledError
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+
+from report_web import retention
 
 from .dates import parse_report_month
 from .finalize import finalize_weekly_data
@@ -31,7 +33,7 @@ logger = logging.getLogger(__name__)
 JOB_ROOT = Path(__file__).resolve().parents[1] / "generated" / "weekly" / "api-jobs"
 MAX_UPLOAD_BYTES = 300 * 1024 * 1024
 JOB_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="weekly")
-STATE_LOCK = threading.RLock()
+STATE_LOCK = retention.LOCK
 PROCESSING_STATUSES = frozenset({
     "uploading", "queued", "preparing", "refreshing_review", "uploading_review",
     "queued_finalization", "finalizing", "generating",
@@ -41,7 +43,7 @@ router = APIRouter(prefix="/api/weekly", tags=["Weekly"])
 
 def _job_dir(job_id: str) -> Path:
     try:
-        return JOB_ROOT / uuid.UUID(job_id).hex
+        return JOB_ROOT.resolve() / uuid.UUID(job_id).hex
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Weekly job not found.") from exc
 
@@ -87,6 +89,11 @@ def _update_state(job_id: str, **updates: object) -> dict:
         state.update(updates, updated_at=now, processing_started_at=started,
                      processing_elapsed_seconds=elapsed)
         _write_state(job_id, state)
+        lifecycle = ("active" if processing else {
+            "waiting_review": "review", "review_failed": "review",
+            "succeeded": "ready", "failed": "failed",
+        }[state["status"]])
+        retention.record(_job_dir(job_id), lifecycle)
         return state
 
 
@@ -469,8 +476,10 @@ async def start_weekly_job(
         raise HTTPException(status_code=400, detail="job_id must be a UUID.") from exc
     job_dir = _job_dir(normalized_id)
     with STATE_LOCK:
-        if (job_dir / "job.json").exists():
-            raise HTTPException(status_code=409, detail="Weekly job already exists.")
+        try:
+            job_dir.mkdir(parents=True, exist_ok=False)
+        except FileExistsError as exc:
+            raise HTTPException(status_code=409, detail="Weekly job already exists.") from exc
         now = time.time()
         _write_state(normalized_id, {
             "job_id": normalized_id,
@@ -485,6 +494,7 @@ async def start_weekly_job(
             "processing_started_at": now,
             "processing_elapsed_seconds": 0.0,
         })
+        retention.record(job_dir, "active", allow_create=True)
     try:
         for upload, name in (
             (bq_csv, "bq.csv"),
@@ -500,6 +510,9 @@ async def start_weekly_job(
             await _save_upload(previous_m2m, job_dir / "input" / "previous-m2m.xlsx")
         if previous_m2m_ppt is not None and "m2m" in selected:
             await _save_upload(previous_m2m_ppt, job_dir / "input" / "previous-m2m.pptx")
+    except CancelledError:
+        _update_state(normalized_id, status="failed", stage="Upload cancelled")
+        raise
     except Exception as exc:
         _update_state(normalized_id, status="failed", stage="Upload failed", error=str(exc))
         raise
@@ -546,13 +559,14 @@ def download_weekly_review(job_id: str) -> FileResponse:
     path = _preparation_dir(job_id) / "catalyst-review.csv"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Catalyst review is not ready.")
-    return FileResponse(path, media_type="text/csv", filename="catalyst-review.csv")
+    return retention.JobFileResponse(path, job=_job_dir(job_id), media_type="text/csv", filename="catalyst-review.csv")
 
 
 @router.get("/jobs/{job_id}/review-data")
 def weekly_review_data(job_id: str) -> dict:
-    _read_state(job_id)
-    _, rows = _prepared_review_rows(job_id)
+    with STATE_LOCK:
+        _read_state(job_id)
+        _, rows = _prepared_review_rows(job_id)
     return {"rows": rows}
 
 
@@ -562,13 +576,14 @@ def download_weekly_source_review(job_id: str) -> FileResponse:
     path = _preparation_dir(job_id) / "source-review.csv"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="BQ source review is not ready.")
-    return FileResponse(path, media_type="text/csv", filename="source-review.csv")
+    return retention.JobFileResponse(path, job=_job_dir(job_id), media_type="text/csv", filename="source-review.csv")
 
 
 @router.get("/jobs/{job_id}/source-review-data")
 def weekly_source_review_data(job_id: str) -> dict:
-    _read_state(job_id)
-    _, rows = _prepared_source_rows(job_id)
+    with STATE_LOCK:
+        _read_state(job_id)
+        _, rows = _prepared_source_rows(job_id)
     return {"rows": rows}
 
 
@@ -578,7 +593,7 @@ def download_weekly_draft(job_id: str) -> FileResponse:
     path = _preparation_dir(job_id) / "draft-master-data.csv"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Weekly Master draft is not ready.")
-    return FileResponse(path, media_type="text/csv", filename="draft-master-data.csv")
+    return retention.JobFileResponse(path, job=_job_dir(job_id), media_type="text/csv", filename="draft-master-data.csv")
 
 
 @router.get("/jobs/{job_id}/slide-review")
@@ -587,7 +602,7 @@ def download_weekly_slide_review(job_id: str) -> FileResponse:
     path = _preparation_dir(job_id) / "slide-review.csv"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Slide review is not ready.")
-    return FileResponse(path, media_type="text/csv", filename="slide-review.csv")
+    return retention.JobFileResponse(path, job=_job_dir(job_id), media_type="text/csv", filename="slide-review.csv")
 
 
 @router.get("/jobs/{job_id}/exceptions/{stage}")
@@ -599,7 +614,7 @@ def download_weekly_exceptions(job_id: str, stage: str) -> FileResponse:
     path = directory / "exceptions.csv"
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Weekly exceptions not found.")
-    return FileResponse(path, media_type="text/csv", filename=f"{stage}-exceptions.csv")
+    return retention.JobFileResponse(path, job=_job_dir(job_id), media_type="text/csv", filename=f"{stage}-exceptions.csv")
 
 
 @router.post("/jobs/{job_id}/refresh-review", status_code=202)
@@ -691,6 +706,9 @@ async def submit_weekly_review(
             await _save_upload(
                 presentation_review, _job_dir(job_id) / "input" / presentation_filename
             )
+    except CancelledError:
+        _update_state(job_id, status="waiting_review", stage="Waiting for Catalyst review")
+        raise
     except Exception as exc:
         _update_state(job_id, status="waiting_review", stage="Waiting for Catalyst review", error=str(exc))
         raise
@@ -705,21 +723,25 @@ async def submit_weekly_review(
 
 
 @router.get("/jobs/{job_id}/download")
+@router.head("/jobs/{job_id}/download", include_in_schema=False)
 def download_weekly_output(job_id: str) -> FileResponse:
-    state = _read_state(job_id)
-    if state["status"] != "succeeded":
-        raise HTTPException(status_code=409, detail="Weekly output is not ready.")
-    path = _job_dir(job_id) / "weekly-mobile-output.zip"
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="Weekly output is missing.")
-    files = [name for name in _allowed_report_files(state)
-             if name.endswith(".xlsx") or name in state.get("output_files", [])]
     # Older completed jobs also expose only reports, without rerunning generation.
     with STATE_LOCK:
+        state = _read_state(job_id)
+        if state["status"] != "succeeded":
+            raise HTTPException(status_code=409, detail="Weekly output is not ready.")
+        path = _job_dir(job_id) / "weekly-mobile-output.zip"
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Weekly output is missing.")
+        files = [name for name in _allowed_report_files(state)
+                 if name.endswith(".xlsx") or name in state.get("output_files", [])]
         with zipfile.ZipFile(path) as archive:
             current_files = archive.namelist()
         if sorted(current_files) != sorted(files):
             if any(not (_job_dir(job_id) / "output" / name).is_file() for name in files):
                 raise HTTPException(status_code=404, detail="Weekly report files are missing.")
             _write_report_archive(_job_dir(job_id), files)
-    return FileResponse(path, media_type="application/zip", filename=path.name)
+    return retention.JobFileResponse(
+        path, job=path.parent, final=True, media_type="application/zip", filename=path.name,
+        expired_detail="Weekly output is missing.",
+    )

@@ -414,7 +414,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from report_web.retention import stage_worker
+
     args = parse_args(argv or sys.argv[1:])
+    with stage_worker(args.output):
+        return _run_stage(args)
+
+
+def _run_stage(args: argparse.Namespace) -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     try:
         if args.stage == "daily":

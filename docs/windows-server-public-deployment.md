@@ -140,6 +140,47 @@ To update service settings without reinstalling Python packages:
   -SkipPackageInstall
 ```
 
+## Temporary Web Job Retention
+
+Daily Reports 1-4 and Pipeline write temporary jobs to `output-today/api`.
+Weekly uses `generated/weekly/api-jobs`. A full final response sent by the
+application deletes the entire job directory, including uploads and work files.
+A review CSV, a `HEAD` request, an HTTP range request, or an interrupted transfer
+does not consume the final result. This does not verify that the user's device
+wrote the result to disk. Report links are single-use after a completed download;
+save the result before leaving the workflow.
+If a reverse proxy buffers the download, the app only observes delivery to the
+proxy. Disable response buffering for report downloads where supported and test
+an interrupted transfer through the production proxy before rollout.
+
+| Environment variable | Default | Applies to |
+| --- | ---: | --- |
+| `SECM_JOB_READY_SECONDS` | `86400` | Generated results not fully downloaded |
+| `SECM_JOB_REVIEW_SECONDS` | `259200` | Weekly waiting for review or retryable review failures |
+| `SECM_JOB_FAILED_SECONDS` | `3600` | Terminal failures |
+| `SECM_JOB_ORPHAN_SECONDS` | `3600` | Interrupted jobs whose web process and stage worker are no longer running |
+| `SECM_JOB_SWEEP_SECONDS` | `900` | Cleanup retry and expiration check interval |
+
+Use positive integer seconds. Restart the app after changing its service
+environment. The sweeper also runs at startup and only expires tracked jobs. It
+skips active work and file responses. If Windows cannot remove a job because
+files are open, the next sweep retries it. Expiration and retry can lag by a
+sweep interval. Keep one app worker per job root; do not share these job roots
+across independent service instances.
+
+Before rolling out, check job age and disk usage on staging. Inventory folders
+from older deployments without deleting or migrating them:
+
+```powershell
+.\.venv\Scripts\python.exe -m report_web.retention --list-legacy
+```
+
+Only remove listed legacy jobs after confirming they are no longer required.
+Successful final downloads still consume legacy jobs on demand. CLI outputs,
+shared templates, email files and screenshots are outside this policy. Exclude
+temporary job roots from routine backups if permitted by the organization's
+backup policy; this application does not remove VPS snapshots or proxy caches.
+
 ## Verify Locally
 
 From the server:

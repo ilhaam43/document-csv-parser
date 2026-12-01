@@ -7,6 +7,7 @@ import threading
 import time
 import uuid
 import zipfile
+from asyncio import CancelledError
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
@@ -33,6 +34,7 @@ from .common import (
     now_seconds,
     save_upload_file,
 )
+from .retention import finish_daily_job
 
 
 logger = logging.getLogger(__name__)
@@ -49,6 +51,7 @@ def set_pipeline_job(job_id: str, **updates: object) -> None:
             return
         job.update(updates)
         job["updated_at"] = now_seconds()
+        finish_daily_job(job_id, updates.get("status"))
 
 
 def _get_pipeline_job(job_id: str) -> dict[str, object] | None:
@@ -314,19 +317,22 @@ def create_router(
         with PIPELINE_JOBS_LOCK:
             if job_id in PIPELINE_JOBS:
                 raise HTTPException(status_code=409, detail="Pipeline job already exists.")
+            job_dir = job_directory(job_id)
             PIPELINE_JOBS[job_id] = {
                 "status": "uploading",
                 "created_at": now_seconds(),
                 "updated_at": now_seconds(),
             }
 
-        job_dir = job_directory(job_id)
         input_paths = _pipeline_input_paths(job_dir, uploads)
         output_dir = (job_dir / "pipeline-output").resolve()
         pipeline_zip_path = (job_dir / "daily-pipeline-output.zip").resolve()
 
         try:
             await _save_and_validate_inputs(uploads, input_paths, refresh_template)
+        except CancelledError:
+            set_pipeline_job(job_id, status="failed", completed_at=now_seconds())
+            raise
         except Exception as exc:
             if not isinstance(exc, InputValidationError):
                 logger.exception("Pipeline upload preparation failed for job %s", job_id)
@@ -412,9 +418,14 @@ def create_router(
             )
 
             _write_pipeline_zip(pipeline_zip_path, result["output_files"])
+        except CancelledError:
+            finish_daily_job(job_dir.name, "failed")
+            raise
         except Exception as exc:
+            finish_daily_job(job_dir.name, "failed")
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+        finish_daily_job(job_dir.name, "succeeded")
         return {
             "success": True,
             "message": "Daily pipeline generated successfully.",

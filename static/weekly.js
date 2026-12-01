@@ -22,6 +22,7 @@ const reviewButton = document.getElementById("review-button");
 const includeMobile = document.getElementById("include_mobile");
 const includeM2m = document.getElementById("include_m2m");
 let activeJobId = null;
+let registrationDeadline = 0;
 let pollingTimer = null;
 let requestPending = false;
 let reviewRows = null;
@@ -252,6 +253,7 @@ function forgetJob() {
     try { window.localStorage.removeItem(reviewStorageKey(activeJobId)); } catch (_error) { /* storage optional */ }
   }
   activeJobId = null;
+  registrationDeadline = 0;
   try { window.localStorage.removeItem(storageKey); } catch (_error) { /* storage optional */ }
   resetReviewView();
 }
@@ -334,8 +336,11 @@ function renderJob(job) {
 async function pollJob() {
   stopPolling();
   if (!activeJobId) return;
+  const jobId = activeJobId;
   try {
-    const job = await requestJson(`/api/weekly/jobs/${activeJobId}`, { cache: "no-store" });
+    const job = await requestJson(`/api/weekly/jobs/${jobId}`, { cache: "no-store" });
+    if (activeJobId !== jobId) return;
+    registrationDeadline = 0;
     renderJob(job);
     if (["waiting_review", "review_failed"].includes(job.status) && !job.review_refresh_url) {
       await loadReviewData(job);
@@ -344,6 +349,11 @@ async function pollJob() {
       pollingTimer = window.setTimeout(pollJob, 3000);
     }
   } catch (error) {
+    if (activeJobId !== jobId) return;
+    if (error.status === 404 && Date.now() >= registrationDeadline) {
+      resetWeeklyJob("This weekly job is no longer available. Start a new job.");
+      return;
+    }
     setStatus(`Cannot read weekly job status: ${error.message}. Retrying...`, "bad");
     pollingTimer = window.setTimeout(pollJob, 5000);
   }
@@ -373,6 +383,7 @@ prepareForm.addEventListener("submit", async (event) => {
       syncOutputSelection();
     } else {
       // A gateway can fail after the upload was accepted; keep the ID for polling.
+      registrationDeadline = Date.now() + 30000;
       pollingTimer = window.setTimeout(pollJob, 5000);
     }
   } finally {
@@ -439,7 +450,7 @@ reviewSearch.addEventListener("input", filterReviewRows);
 reviewUnchecked.addEventListener("change", filterReviewRows);
 reviewFile.addEventListener("change", updateReviewProgress);
 
-newJobButton.addEventListener("click", () => {
+function resetWeeklyJob(message) {
   stopPolling();
   forgetJob();
   prepareForm.reset();
@@ -451,8 +462,10 @@ newJobButton.addEventListener("click", () => {
   newJobButton.hidden = true;
   setFormDisabled(prepareForm, false);
   syncOutputSelection();
-  setStatus("Ready.");
-});
+  setStatus(message);
+}
+
+newJobButton.addEventListener("click", () => resetWeeklyJob("Ready."));
 
 includeMobile.addEventListener("change", syncOutputSelection);
 includeM2m.addEventListener("change", syncOutputSelection);
