@@ -12,6 +12,7 @@ from reports.ide.list_format import (
     read_records, target_bucket, fit_unwrapped_text_columns,
     percentage_helper_formula, _restore_percentages,
 )
+from reports.ide.pivot_spacing import VerticalPivotOverlap
 
 
 class IdeListPercentageTests(unittest.TestCase):
@@ -209,6 +210,32 @@ class IdeListRulesTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), b"existing-output")
             self.assertEqual(reference.read_bytes(), b"template")
             self.assertFalse(list(root.glob("ide_list_*.xlsx")))
+
+    def test_vertical_overlap_retries_once_from_the_original_reference(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference, output = root / "reference.xlsx", root / "output.xlsx"
+            reference.write_bytes(b"template")
+            attempts = []
+
+            def native(temporary, _frame, _report_date, *, space_pivot_refresh=False, **_):
+                self.assertEqual(temporary.read_bytes(), b"template")
+                attempts.append(space_pivot_refresh)
+                if not space_pivot_refresh:
+                    temporary.write_bytes(b"partial")
+                    raise VerticalPivotOverlap("overlap")
+                temporary.write_bytes(b"complete")
+                return 2
+
+            with patch("reports.ide.list_format.read_records", side_effect=[[self.raw()], [self.reference()]]), \
+                 patch("reports.ide.list_format._write_native", side_effect=native), \
+                 patch("reports.ide.list_format.validate_saved", return_value={"rows": 1}) as validate:
+                result = generate(root / "raw.xlsx", reference, output, date(2026, 12, 1))
+            self.assertEqual(attempts, [False, True])
+            self.assertEqual(output.read_bytes(), b"complete")
+            self.assertEqual(reference.read_bytes(), b"template")
+            self.assertEqual(result["refreshed_pivots"], 2)
+            validate.assert_called_once()
 
 
 class IdeListPresentationTests(unittest.TestCase):

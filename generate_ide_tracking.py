@@ -227,6 +227,8 @@ class PivotPercentageBlock:
     formula: str
     formula_row: int
     pivot_header_columns: dict[int, str]
+    main_table_anchor: bool = False
+    header_text: str = ""
 
 
 @dataclass(frozen=True)
@@ -2043,7 +2045,11 @@ def normalize_pivot_section_row_visibility(worksheet) -> None:
             ).EntireRow.Hidden = True
 
 
-def capture_pivot_percentage_blocks(workbook, worksheet):
+def percentage_pivot_range(pivot_table, block: PivotPercentageBlock):
+    return pivot_table.TableRange1 if block.main_table_anchor else pivot_table.TableRange2
+
+
+def capture_pivot_percentage_blocks(workbook, worksheet, *, main_table_anchor: bool = False):
     """Move percentage blocks aside so dynamic PivotTable columns can expand."""
     scratch = workbook.Worksheets.Add(After=workbook.Worksheets(workbook.Worksheets.Count))
     scratch.Name = "__PERCENTAGE_LAYOUT__"
@@ -2066,7 +2072,7 @@ def capture_pivot_percentage_blocks(workbook, worksheet):
         candidates = []
         for pivot_index in range(1, pivot_tables.Count + 1):
             pivot_table = pivot_tables(pivot_index)
-            table_range = pivot_table.TableRange2
+            table_range = pivot_table.TableRange1 if main_table_anchor else pivot_table.TableRange2
             table_bottom = table_range.Row + table_range.Rows.Count - 1
             table_right = table_range.Column + table_range.Columns.Count - 1
             if table_range.Row <= header_row <= table_bottom and table_right < percentage_column:
@@ -2075,7 +2081,7 @@ def capture_pivot_percentage_blocks(workbook, worksheet):
             continue
 
         _, pivot_table = max(candidates, key=lambda item: item[0])
-        table_range = pivot_table.TableRange2
+        table_range = pivot_table.TableRange1 if main_table_anchor else pivot_table.TableRange2
         formula_row = header_row + 1
         formula = str(worksheet.Cells(formula_row, percentage_column).Formula or "")
         if not formula.startswith("="):
@@ -2109,6 +2115,8 @@ def capture_pivot_percentage_blocks(workbook, worksheet):
                     table_range,
                     header_row,
                 ),
+                main_table_anchor=main_table_anchor,
+                header_text=str(worksheet.Cells(header_row, percentage_column).Value2),
             )
         )
         source_range.Clear()
@@ -2145,7 +2153,7 @@ def remap_percentage_formula(
 def restore_pivot_percentage_blocks(worksheet, scratch, blocks: list[PivotPercentageBlock]) -> None:
     for block in blocks:
         pivot_table = worksheet.PivotTables(block.pivot_name)
-        table_range = pivot_table.TableRange2
+        table_range = percentage_pivot_range(pivot_table, block)
         if int(table_range.Rows.Count) <= 1 or int(table_range.Columns.Count) <= 1:
             raise RuntimeError(
                 f"PivotTable '{block.pivot_name}' did not render after refresh."
@@ -2390,7 +2398,7 @@ def normalize_pivot_percentage_borders(
 
     for block in blocks:
         pivot_table = worksheet.PivotTables(block.pivot_name)
-        table_range = pivot_table.TableRange2
+        table_range = percentage_pivot_range(pivot_table, block)
         header_row = int(table_range.Row) + block.header_row_offset
         end_row = int(table_range.Row) + int(table_range.Rows.Count) - 1
         percentage_column = int(table_range.Column) + int(table_range.Columns.Count)

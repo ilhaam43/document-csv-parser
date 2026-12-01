@@ -24,7 +24,15 @@ from openpyxl.utils import get_column_letter
 from openpyxl.styles.numbers import BUILTIN_FORMATS
 
 from reports.ide.pivot_presentation import pivot_row_identity
-from report_excel.pivot_filters import is_dynamic_target_header
+from reports.ide.pivot_spacing import (
+    VerticalPivotOverlap,
+    capture_pivot_bands,
+    compact_refresh_rows,
+    is_vertical_overlap,
+    remap_reference_rows,
+    reserve_refresh_rows,
+)
+from report_excel.pivot_filters import XL_PAGE_FIELD, is_dynamic_target_header
 from reports.ide.workbook_package import (
     conditional_formats,
     validate_table_and_caches,
@@ -485,7 +493,9 @@ def _select(field, names: set[str] | None) -> None:
     field.ClearAllFilters()
     if names is None:
         return
-    field.EnableMultiplePageItems = True
+    page_field = int(field.Orientation) == XL_PAGE_FIELD
+    if page_field:
+        field.EnableMultiplePageItems = True
     items = list(field.PivotItems())
     available = {str(item.Name) for item in items}
     selected = available & names
@@ -499,7 +509,7 @@ def _select(field, names: set[str] | None) -> None:
     for item in items:
         if str(item.Name) not in selected:
             item.Visible = False
-    if len(selected) == 1:
+    if page_field and len(selected) == 1:
         field.EnableMultiplePageItems = False
         field.CurrentPage = next(iter(selected))
 
@@ -526,6 +536,14 @@ def _capture_filters(sheet) -> dict:
                 )
         states[str(pivot.Name)] = fields
     return states
+
+
+def _restore_target_page_field(pivot, field, position: int) -> None:
+    from generate_ide_tracking import set_pivot_page_field_position
+
+    if int(field.Orientation) != XL_PAGE_FIELD:
+        field.Orientation = XL_PAGE_FIELD
+    set_pivot_page_field_position(pivot, field, position)
 
 
 def capture_progress_bar(table):
@@ -729,8 +747,10 @@ def _write_native(
     reference_presentations: dict | None = None,
     source_presentations: dict | None = None,
     timings: dict | None = None,
+    space_pivot_refresh: bool = False,
 ) -> int:
     import pythoncom
+    from pywintypes import com_error
     import win32com.client
     from generate_ide_tracking import (
         capture_pivot_percentage_blocks,
@@ -740,6 +760,7 @@ def _write_native(
         update_pivot_period_titles,
         target_header,
         normalize_pivot_percentage_borders,
+        percentage_pivot_range,
     )
     from report_excel.pivot_layout import resize_dynamic_pivot_section_banners
     from reports.ide.pivot_presentation import (
@@ -773,6 +794,7 @@ def _write_native(
     mark_stage("read_pivot_presentation")
     pythoncom.CoInitialize()
     excel = book = anchor = None
+    pivot_bands = ()
     try:
         excel = win32com.client.DispatchEx("Excel.Application")
         excel.Visible = excel.DisplayAlerts = excel.ScreenUpdating = excel.EnableEvents = False
@@ -786,12 +808,22 @@ def _write_native(
         table = data.ListObjects("Table1")
         progress_bar = capture_progress_bar(table)
         filters = _capture_filters(sheet)
+        target_positions = {
+            str(pivot.Name): int(field.Position)
+            for pivot in sheet.PivotTables()
+            for field in pivot.PageFields
+            if is_dynamic_target_header(str(field.SourceName))
+        }
+        pivot_bands = capture_pivot_bands(sheet)
         pivot_presentation = capture_presentation(sheet, pivot_grid, pivot_rows)
         widths = {
             i: float(sheet.Columns(i).ColumnWidth)
             for i in range(1, int(sheet.UsedRange.Columns.Count) + 1)
         }
-        scratch, blocks = capture_pivot_percentage_blocks(book, sheet)
+        scratch, blocks = capture_pivot_percentage_blocks(book, sheet, main_table_anchor=True)
+        reserved_rows = (
+            reserve_refresh_rows(sheet, pivot_bands, frame) if space_pivot_refresh else ()
+        )
         mark_stage("capture_reference")
         old_headers = [str(cell.Value2) for cell in table.HeaderRowRange.Cells]
         header_styles = {
@@ -924,18 +956,33 @@ def _write_native(
         restore_progress_bar(table, progress_bar)
         cache.Refresh()
         for pivot in sheet.PivotTables():
+            expected_target_position = target_positions.get(str(pivot.Name))
             for old_name, selected in filters[str(pivot.Name)].items():
                 name = new_target if old_name == old_target else old_name
-                if old_name == old_target and selected is not None:
-                    from generate_ide_tracking import target_item_kind, target_item_label
+                field = pivot.PivotFields(name)
+                if old_name == old_target:
+                    if expected_target_position is not None:
+                        _restore_target_page_field(pivot, field, expected_target_position)
+                    if selected is not None:
+                        from generate_ide_tracking import target_item_kind, target_item_label
 
-                    selected = {
-                        target_item_label(target_item_kind(value), report_date)
-                        for value in selected
-                    }
-                _select(pivot.PivotFields(name), selected)
+                        selected = {
+                            target_item_label(target_item_kind(value), report_date)
+                            for value in selected
+                        }
+                _select(field, selected)
             pivot.ManualUpdate = False
             pivot.RefreshTable()
+            if (
+                expected_target_position is not None
+                and int(pivot.PivotFields(new_target).Orientation) != XL_PAGE_FIELD
+            ):
+                raise RuntimeError(f"Pivot {pivot.Name} lost its monthly target filter.")
+        deleted_rows = compact_refresh_rows(sheet, reserved_rows)
+        pivot_presentation = replace(
+            pivot_presentation,
+            rows=remap_reference_rows(pivot_presentation.rows, reserved_rows, deleted_rows),
+        )
         mark_stage("refresh_pivots")
         _validate_pivot_totals(sheet, frame)
         _restore_percentages(sheet, scratch, blocks)
@@ -943,7 +990,7 @@ def _write_native(
         normalize_pivot_percentage_borders(sheet, blocks)
         for block in blocks:
             pivot = sheet.PivotTables(block.pivot_name)
-            region = pivot.TableRange2
+            region = percentage_pivot_range(pivot, block)
             header_row = int(region.Row) + block.header_row_offset
             percentage_column = int(region.Column + region.Columns.Count)
             sheet.Cells(header_row, percentage_column).Borders(9).LineStyle = -4142
@@ -976,6 +1023,14 @@ def _write_native(
             ),
             side_header_markers=("percentage of completion",),
         )
+        for block in blocks:
+            region = percentage_pivot_range(sheet.PivotTables(block.pivot_name), block)
+            row = int(region.Row) + block.header_row_offset
+            column = int(region.Column + region.Columns.Count)
+            if sheet.Cells(row, column).Value2 != block.header_text or bool(sheet.Rows(row).Hidden):
+                raise RuntimeError(
+                    f"Pivot {block.pivot_name} lost its completion percentage heading."
+                )
         mark_stage("restore_layout")
         book.Activate()
         window = book.Windows(1)
@@ -995,6 +1050,10 @@ def _write_native(
         book.Save()
         mark_stage("calculate_and_save")
         return count
+    except com_error as exc:
+        if not space_pivot_refresh and is_vertical_overlap(str(exc), pivot_bands):
+            raise VerticalPivotOverlap(str(exc)) from exc
+        raise
     finally:
         for owned_book in (book, anchor):
             if owned_book is not None:
@@ -1074,15 +1133,20 @@ def generate(raw_path: Path, reference: Path, output: Path, report_date: date) -
         ) as handle:
             temporary = Path(handle.name)
         shutil.copy2(reference, temporary)
-        count = _write_native(
-            temporary,
-            frame,
-            report_date,
+        write_options = dict(
             raw_path=raw_path,
             reference_presentations=reference_presentations,
             source_presentations=raw_presentations,
             timings=timings,
         )
+        try:
+            count = _write_native(temporary, frame, report_date, **write_options)
+        except VerticalPivotOverlap as exc:
+            LOGGER.info("Retrying IDE refresh with extra vertical PivotTable space: %s", exc)
+            shutil.copy2(reference, temporary)
+            count = _write_native(
+                temporary, frame, report_date, space_pivot_refresh=True, **write_options
+            )
         stage_start = perf_counter()
         validation = validate_saved(temporary, frame, count)
         timings["validate_saved"] = perf_counter() - stage_start

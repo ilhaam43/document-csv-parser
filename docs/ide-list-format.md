@@ -68,6 +68,20 @@ columns after the raw/export order changes. Formula blanks are cleared where
 required so the PivotCache retains a genuine `(blank)` category rather than a
 distinct empty-string category.
 
+If Excel reports that a pivot cannot expand into a lower pivot during cache
+rebinding or refresh, the writer retries once from a fresh copy of the
+reference. It reserves rows between vertical pivot groups from their current
+positions and the unfiltered hierarchy in the new data, then removes unused
+blank rows after refresh. Pivots next to each other are kept in the same
+group. Page filters and column filters use their respective Excel controls,
+including when only one selected status is available.
+
+At a month boundary, Excel can drop the Target page filter when its source
+column is renamed. The writer restores the original page position and applies
+the same filter category for the new month. Percentage headings follow the
+main pivot table, not its page filter rows. Reference row heights and visibility
+follow the actual row moves so the section headings remain visible.
+
 Counts, sums, and OTD percentages are independently reconciled against the
 current source records and effective filters before publishing. ALL ORDER is
 read back from the saved workbook and checked by field and row, along with the
