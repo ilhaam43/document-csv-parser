@@ -221,6 +221,10 @@ __marimo__/
 input/
 output/
 input-today/
+/input-ongoing/*
+!/input-ongoing/.gitkeep
+/input-iphone/
+/vlookup-iphone/
 output-today/
 output-outgoing/
 output-iphone/

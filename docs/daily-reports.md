@@ -28,7 +28,9 @@ Daily Tracking only:
 python .\csv_to_excel.py .\input-today -o .\output-today
 ```
 
-Ongoing Tracking only:
+Ongoing Tracking only. Supply the current Daily Tracking workbook and
+`LogUpdateStatusOrderSD-*.csv` in `input-ongoing/`; these inputs are not
+bundled in the repository.
 
 ```powershell
 python .\csv_to_excel_on_going.py .\input-ongoing -o .\output-outgoing
