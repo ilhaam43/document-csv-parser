@@ -20,6 +20,9 @@
   keeps its own store and executor; `report_web/retention.py` manages on-disk
   cleanup and downloads. Weekly keeps its separate on-disk Catalyst job state
   in `weekly/api.py`.
+- Weekly documentation is split into the [operator guide](weekly-operator-guide.md),
+  [technical reference](weekly-report-development.md), and
+  [validation history](weekly-validation-history.md).
 - `pipeline_stage_runner.py` runs the daily, ongoing, iPhone, and IDE generator
   stages in isolated processes. `daily_input_validation.py` validates Report 3
   and Pipeline uploads before Excel starts.

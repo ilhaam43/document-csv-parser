@@ -28,7 +28,7 @@ server, or [Docker and Portable API](docs/docker.md) for the non-COM workflow.
 | iPhone Tracking | `/report-3` | [Daily Reports](docs/daily-reports.md) |
 | IDE Tracking | `/report-4` | [IDE List](docs/ide-list-format.md), [legacy IDE Dashboard](docs/ide-dashboard-legacy.md) |
 | Daily Pipeline | `/pipeline` | [Daily Pipeline](docs/daily-reports.md#run-full-daily-pipeline) |
-| Weekly | `/weekly` | [Weekly workflow and rules](docs/weekly-report-development.md) |
+| Weekly | `/weekly` | [Operator guide](docs/weekly-operator-guide.md), [technical reference](docs/weekly-report-development.md) |
 
 ## Development
 
