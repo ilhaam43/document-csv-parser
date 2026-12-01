@@ -21,7 +21,8 @@ class WeeklyApiTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        # Windows TEMP can use a short path; the API resolves the job root.
+        self.root = Path(self.temporary.name).resolve()
         patcher = patch.object(weekly_api, "JOB_ROOT", self.root)
         patcher.start()
         self.addCleanup(patcher.stop)
