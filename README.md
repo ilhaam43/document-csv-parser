@@ -37,4 +37,5 @@ After installing `requirements-dev.txt` in the virtual environment, run
 
 See the [repository map](docs/project-structure.md) for entry points,
 code ownership, and verification. [AGENTS.md](AGENTS.md) records the guardrails
-for maintaining report behavior.
+for maintaining report behavior. For work continued across chats or agents,
+start with the [project handoff](docs/ai-context/HANDOFF.md).
