@@ -16,8 +16,10 @@ from lxml import etree
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
+from .constants import MASTER_SHEET_NAME
 from .dates import parse_report_month
 from .presentation_review import load_presentation_review
+from .rules import normalize_service_group
 
 
 CHART_NS = "http://schemas.openxmlformats.org/drawingml/2006/chart"
@@ -102,7 +104,43 @@ def _month_key(label: str) -> tuple[int, int] | None:
     return (2000 + int(match.group(2)), MONTHS[match.group(1).title()])
 
 
+def _mobile_completion_coverage(
+    source, report_year: int, labels: tuple[str, ...]
+) -> dict[tuple[str, str], set[str]]:
+    """Find source data that must not silently become a zero or blank chart point."""
+    fields = (
+        "service_group", "Year Completion", "Week Completion", "order_status2",
+        "LEADTIME FAB-CASH", "LEADTIME CASH-COMPLETE",
+    )
+    if MASTER_SHEET_NAME not in source:
+        raise ValueError(f"Cannot verify missing Mobile pivot weeks without {MASTER_SHEET_NAME}.")
+    rows = source[MASTER_SHEET_NAME].iter_rows(values_only=True)
+    headers = next(rows, ())
+    if any(header not in headers for header in fields):
+        raise ValueError(f"{MASTER_SHEET_NAME} is missing fields needed to verify Mobile pivot weeks.")
+    service_col, year_col, week_col, status_col, fab_col, cash_col = (
+        headers.index(header) for header in fields
+    )
+    coverage: dict[tuple[str, str], set[str]] = {}
+    for row in rows:
+        week = row[week_col]
+        if (week not in labels or str(row[year_col]).strip() != str(report_year)
+                or str(row[status_col]).strip().upper() != "COMPLETE"):
+            continue
+        service = normalize_service_group(row[service_col])
+        if service not in {"Bulk Service", "Mobile"}:
+            continue
+        metrics = coverage.setdefault((service, week), {"quantity", "revenue"})
+        for metric, column in (("FAB-CASH", fab_col), ("CASH-COMPLETE", cash_col)):
+            value = row[column]
+            if isinstance(value, (int, float, Decimal)) and not isinstance(value, bool) and value >= 0:
+                metrics.add(metric)
+    return coverage
+
+
 def extract_mobile_charts(workbook: str | Path, report_date: date, report_week: int) -> tuple[dict[int, ChartData], dict[str, int]]:
+    if not 1 <= report_week <= 53:
+        raise ValueError("Mobile report week must be between 1 and 53.")
     source = load_workbook(workbook, read_only=True, data_only=True)
     try:
         if "PIVOT PERFORMANCE" not in source:
@@ -125,20 +163,30 @@ def extract_mobile_charts(workbook: str | Path, report_date: date, report_week: 
         cash_bulk, cash_bulk_total = _pivot_rows(sheet, cash_complete, 1, (2,))
         cash_mobile, cash_mobile_total = _pivot_rows(sheet, cash_complete, 7, (8,))
 
-        weekly_sources = (rev_bulk, rev_mobile, qty_bulk, qty_mobile,
-                          fab_bulk, fab_mobile, cash_bulk, cash_mobile)
-        weeks = [key for key in qty_bulk if re.fullmatch(r"W\d{1,2}", key)]
-        labels = tuple(weeks[-4:])
-        if not labels or labels[-1] != f"W{report_week}":
-            raise ValueError(f"Mobile pivot does not end at W{report_week}.")
-        for rows in weekly_sources:
-            if any(label not in rows for label in labels):
-                raise ValueError("Weekly Mobile pivot sections do not share the same four weeks.")
+        labels = tuple(f"W{week}" for week in range(max(1, report_week - 3), report_week + 1))
+        coverage = None
 
-        def weekly(rows_a, rows_b):
-            return ChartData(labels,
-                             tuple(_metric_value(rows_a[label][0]) for label in labels),
-                             tuple(_metric_value(rows_b[label][0]) for label in labels))
+        def weekly_values(rows, service: str, metric: str) -> tuple[int | float | None, ...]:
+            nonlocal coverage
+            points = []
+            for label in labels:
+                value = rows[label][0] if label in rows else None
+                if value not in (None, ""):
+                    points.append(_metric_value(value))
+                    continue
+                if coverage is None:
+                    coverage = _mobile_completion_coverage(source, report_date.year, labels)
+                if metric in coverage.get((service, label), set()):
+                    raise ValueError(
+                        f"Mobile pivot is missing {service} {metric} for {label}, "
+                        f"but {MASTER_SHEET_NAME} contains matching data. Check pivot filters and refresh."
+                    )
+                points.append(0 if metric in {"quantity", "revenue"} else None)
+            return tuple(points)
+
+        def weekly(service, first_rows, first_metric, second_rows, second_metric):
+            return ChartData(labels, weekly_values(first_rows, service, first_metric),
+                             weekly_values(second_rows, service, second_metric))
 
         months = sorted((key, label) for label in qty_month
                         if (key := _month_key(label)) and key[0] == report_date.year
@@ -150,10 +198,10 @@ def extract_mobile_charts(workbook: str | Path, report_date: date, report_week: 
             if any(label not in rows for _, label in months):
                 raise ValueError("Monthly Mobile pivot sections have different month coverage.")
         charts = {
-            1: weekly(fab_bulk, cash_bulk),
-            2: weekly(qty_bulk, rev_bulk),
-            3: weekly(qty_mobile, rev_mobile),
-            4: weekly(fab_mobile, cash_mobile),
+            1: weekly("Bulk Service", fab_bulk, "FAB-CASH", cash_bulk, "CASH-COMPLETE"),
+            2: weekly("Bulk Service", qty_bulk, "quantity", rev_bulk, "revenue"),
+            3: weekly("Mobile", qty_mobile, "quantity", rev_mobile, "revenue"),
+            4: weekly("Mobile", fab_mobile, "FAB-CASH", cash_mobile, "CASH-COMPLETE"),
             5: ChartData(month_labels,
                          tuple(_metric_value(cash_month[label][0]) for _, label in months),
                          tuple(_metric_value(cash_month[label][1]) for _, label in months)),

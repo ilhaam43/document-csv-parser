@@ -403,6 +403,13 @@ chart caches and their embedded Excel workbooks, so chart data remains editable.
 In **Edit Data**, each weekly chart shows only the rolling four report weeks;
 older week columns are hidden, not deleted. For example, W38 shows W35-W38
 and hides W34; W39 shows W36-W39 and also hides W35.
+The selected report week defines that window even when a service has no
+completions in a week. If a pivot has no value for a week, the PPT writer
+checks `ALL DATA` for that service, completion year and week. A week with no
+completed rows displays zero for quantity/revenue. Lead time without a
+nonnegative source value stays blank. If the corresponding data exists but
+the pivot is missing its value, generation fails with the service, metric
+and week so a stale or filtered pivot cannot silently turn into zero.
 The server needs the updated `requirements.txt` installed (`lxml` is required
 for preserving the PPTX XML namespaces).
 The current month's labels use the report year rather than stale labels carried

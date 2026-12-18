@@ -40,7 +40,7 @@ class WeeklyPresentationTests(unittest.TestCase):
         def monthly(*values):
             return {"Sep-26": values}, values
         def weekly(value):
-            return {"W39": (value,)}, (value,)
+            return {f"W{week}": (value,) for week in range(36, 40)}, (value,)
         workbook = MagicMock()
         workbook.__contains__.return_value = True
         with patch("weekly.presentation.load_workbook", return_value=workbook), \
@@ -51,14 +51,69 @@ class WeeklyPresentationTests(unittest.TestCase):
                  weekly(0.25), weekly(2.5714285714285716), weekly(1.75), weekly(1.125),
              ]):
             charts, averages = extract_mobile_charts("mobile.xlsx", date(2026, 9, 30), 39)
-        self.assertEqual(charts[1].first, (0.25,))
-        self.assertEqual(charts[1].second, (1.75,))
-        self.assertEqual(charts[2].second, (100.125,))
-        self.assertEqual(charts[3].second, (0.524,))
-        self.assertEqual(charts[4].first, (2.5714285714285716,))
+        self.assertEqual(charts[1].first, (0.25,) * 4)
+        self.assertEqual(charts[1].second, (1.75,) * 4)
+        self.assertEqual(charts[2].second, (100.125,) * 4)
+        self.assertEqual(charts[3].second, (0.524,) * 4)
+        self.assertEqual(charts[4].first, (2.5714285714285716,) * 4)
         self.assertEqual(charts[5].second, (2.375,))
         self.assertEqual(charts[6].second, (1234.567,))
         self.assertEqual(averages["bulk_cash"], 2)
+
+    def _extract_with_missing_bulk_week(self, source_rows, *, bulk_counts=()):
+        workbook = Workbook()
+        data = workbook.active
+        data.title = "ALL DATA"
+        data.append(("service_group", "Year Completion", "Week Completion", "order_status2",
+                     "LEADTIME FAB-CASH", "LEADTIME CASH-COMPLETE"))
+        for record in source_rows:
+            data.append(record)
+        workbook.create_sheet("PIVOT PERFORMANCE")
+        bulk = {f"W{week}": (2,) for week in (49, 47, 48)}
+        mobile = {f"W{week}": (3,) for week in (47, 48, 49, 50)}
+        bulk_sum = {**bulk, **dict(bulk_counts)}
+        with patch("weekly.presentation.load_workbook", return_value=workbook), \
+             patch("weekly.presentation._section", return_value=1), \
+             patch("weekly.presentation._pivot_rows", side_effect=[
+                 ({"Dec-26": (30,)}, (30,)), ({"Dec-26": (12,)}, (12,)),
+                 ({"Dec-26": (2, 3)}, (2, 3)),
+                 (bulk_sum, (2,)), (mobile, (3,)), (bulk_sum, (2,)), (mobile, (3,)),
+                 (bulk, (2,)), (mobile, (3,)), (bulk, (2,)), (mobile, (3,)),
+             ]):
+            return extract_mobile_charts("mobile.xlsx", date(2026, 12, 1), 50)
+
+    def test_missing_bulk_week_keeps_report_week_and_distinguishes_zero_from_no_average(self) -> None:
+        charts, _ = self._extract_with_missing_bulk_week([
+            ("Mobile", 2026, "W50", "COMPLETE", 3, 3),
+            ("Bulk Service", 2025, "W50", "COMPLETE", 2, 2),
+            ("Bulk Service", 2026, "W50", "In Progress", 2, None),
+        ])
+        for number in range(1, 5):
+            self.assertEqual(charts[number].labels, ("W47", "W48", "W49", "W50"))
+        self.assertEqual(charts[1].first, (2, 2, 2, None))
+        self.assertIsNone(charts[1].second[-1])
+        self.assertEqual(charts[2].first, (2, 2, 2, 0))
+        self.assertEqual(charts[2].second[-1], 0)
+        self.assertEqual(charts[3].first[-1], 3)
+        self.assertEqual(charts[4].second[-1], 3)
+
+    def test_missing_quantity_with_completion_data_is_not_filled_with_zero(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Bulk Service quantity for W50.*ALL DATA"):
+            self._extract_with_missing_bulk_week([
+                ("Bulk Service", 2026, "W50", "COMPLETE", None, None),
+            ])
+
+    def test_missing_leadtime_is_blank_only_if_no_usable_source_value(self) -> None:
+        counts = {"W50": (1,)}
+        charts, _ = self._extract_with_missing_bulk_week([
+            ("Bulk Service", 2026, "W50", "COMPLETE", -1, None),
+        ], bulk_counts=counts.items())
+        self.assertIsNone(charts[1].first[-1])
+        self.assertEqual(charts[2].first[-1], 1)
+        with self.assertRaisesRegex(ValueError, "Bulk Service FAB-CASH for W50.*ALL DATA"):
+            self._extract_with_missing_bulk_week([
+                ("Bulk Service", 2026, "W50", "COMPLETE", 0, None),
+            ], bulk_counts=counts.items())
 
     def test_fixed_axis_limits_are_preserved_and_overflow_uses_the_correct_axis(self) -> None:
         ns = "http://schemas.openxmlformats.org/drawingml/2006/chart"
