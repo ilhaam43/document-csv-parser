@@ -23,6 +23,9 @@
 - Weekly documentation is split into the [operator guide](weekly-operator-guide.md),
   [technical reference](weekly-report-development.md), and
   [validation history](weekly-validation-history.md).
+- `weekly/workbook.py` owns the Weekly Excel writer and CLI. Its
+  `weekly/workbook_layout.py` helpers handle pivot visibility and sizing;
+  refresh, filters, and calculations stay in the writer.
 - `pipeline_stage_runner.py` runs the daily, ongoing, iPhone, and IDE generator
   stages in isolated processes. `daily_input_validation.py` validates Report 3
   and Pipeline uploads before Excel starts.

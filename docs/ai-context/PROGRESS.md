@@ -1,5 +1,42 @@
 # Progress And Validation
 
+## 2026-12-18: Weekly Mobile Missing-Week Fix
+
+- Changed `weekly/presentation.py` and `tests/test_weekly_presentation.py`:
+  use the selected report week's chart window; distinguish empty service
+  weeks from missing pivot values backed by completed rows or lead times.
+  No changes to workbook calculations, Catalyst, Master, or M2M.
+- Local W50 replay used the W49 Mobile/Master inputs and PPT, the Dec 17
+  BQ export, 359 submitted Catalyst decisions and the available W46 holiday
+  workbook. Finalized data had 170 Mobile completions and no Bulk completions
+  in W50. On the same native Excel Mobile workbook, the baseline reproduced
+  the reported error and the fix generated the PPT. Chart caches and embedded
+  data showed W47-W50, zero Bulk quantity/revenue and blank Bulk lead times
+  at W50. W38 chart inputs and averages matched the baseline.
+- Ruff passed, 534 tests passed and 2 opt-in tests were skipped. Local
+  replay is not an exact server-run or manual-output parity claim. The fix,
+  tests and Weekly guide were pushed to `dev` in `09d1f89`. No deployment;
+  the layout extraction is a separate change.
+
+## 2026-12-17: Weekly Workbook Layout Extraction
+
+- Moved pivot tail visibility, column sizing and row height helpers from
+  `weekly/workbook.py` to `weekly/workbook_layout.py`. Kept the writer,
+  CLI, pivot refresh order, formula styling and business rules unchanged.
+  Updated `tests/test_weekly_workbook.py` imports and mocks and the repo map.
+- Ruff lint and formatting checks passed; 28 focused layout/workbook tests
+  passed. The full local suite passed 531 tests (2 opt-in reference tests
+  skipped) with a separate temporary directory to avoid contention with the
+  active native Excel run's process lock. With the W50 fix included, the
+  pre-push rerun passed 534 tests (2 opt-in tests skipped).
+- Windows Excel replay: W38 Mobile final CSV and W37 Mobile template, same
+  report date and week before/after. Worksheets (values, formulas, totals,
+  widths and hidden rows), styles, table, pivot definitions/filters, and
+  pivot cache records were identical. The cache refresh timestamp, save
+  metadata, calculation-chain order/flags and a binary printer settings part
+  differed. The formula cell references in the calculation chain matched.
+  No byte-for-byte or print-output parity is claimed; Master/M2M were not replayed.
+
 ## 2026-12-16: Context Baseline
 
 - Baseline inspected: local `dev` at `ed12e69`, matching the local

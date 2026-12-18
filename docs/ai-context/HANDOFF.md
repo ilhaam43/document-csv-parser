@@ -1,8 +1,9 @@
 # Current Handoff
 
-**Checkpoint: 2026-12-16.** Baseline `dev` at `ed12e69`. This session is
-for context recovery and documentation only. No app changes or deployment
-authorized. There is no active BigQuery implementation or incident response.
+**Checkpoint: 2026-12-18.** The Weekly Mobile PPT missing-week fix passed
+local W50 replay and W38 chart parity and was pushed to `dev` in `09d1f89`.
+The layout extraction is tracked separately from the W50 fix. See
+[PROGRESS](PROGRESS.md) for validation scope. No server deployment was made.
 
 ## Resume Here
 
@@ -19,10 +20,10 @@ authorized. There is no active BigQuery implementation or incident response.
 
 | Area | State | Next Safe Step |
 | --- | --- | --- |
-| Context management | Documentation baseline; see [PROGRESS](PROGRESS.md) for changes and checks. | Review the doc diff before any requested commit or push. |
+| Context management | Documentation baseline published at `19efb39`; GitHub Actions passed. | Use [PROGRESS](PROGRESS.md) for the latest refactor evidence. |
 | Daily BigQuery | Not implemented. `delivery_report` is a candidate for DataOrderSD. Seeing its schema does not prove read/query permission or parity. Status-history source and approved reference storage are unresolved. | Confirm project/identity permissions, official source mapping and cutoff, and where approved reference workbooks are stored. |
 | Download incident | User reported recovery after timeout. Root cause unverified; no fix or retention change made. | If it recurs, correlate app status with proxy and browser evidence before asking for repeated generation. |
-| IDE / Weekly | Current flows remain separate from Daily automation. No authorized feature work here. | For any new report issue, validate the exact input/reference pair and deployed revision. |
+| IDE / Weekly | Both remain separate from Daily automation. The W50 PPT fix is on `dev`; see [PROGRESS](PROGRESS.md) for evidence. | Deploy only after authorization. Retry with the already reviewed Catalyst file; no recapture is needed. |
 
 ## Recovery Boundaries
 

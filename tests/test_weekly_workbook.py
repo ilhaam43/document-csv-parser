@@ -8,10 +8,6 @@ from weekly.workbook import (
     _com_value,
     _excel_serial,
     _flatten_range_values,
-    _fit_column_to_range,
-    _fit_pivot_headers,
-    _autofit_preserving_hidden_rows,
-    _hidden_pivot_tail_range,
     _latest_report_week,
     _leadtime_item_visible,
     _uniform_relative_formula,
@@ -26,6 +22,12 @@ from weekly.workbook import (
     _refresh_pivots,
     _refresh_slide_summary,
     _week_number,
+)
+from weekly.workbook_layout import (
+    _autofit_preserving_hidden_rows,
+    _fit_pivot_headers,
+    _hidden_pivot_tail_range,
+    fit_column_to_range,
 )
 
 
@@ -540,13 +542,13 @@ class WeeklyWorkbookValueTests(unittest.TestCase):
                 return Column
 
         sheet = Sheet()
-        _fit_column_to_range(sheet, Range(10), padding=3, limit=32)
+        fit_column_to_range(sheet, Range(10), padding=3, limit=32)
         self.assertEqual(sheet.last_column, 2)
         self.assertEqual(Column.ColumnWidth, 20)
 
-        _fit_column_to_range(sheet, Range(30), padding=5.5, limit=32)
+        fit_column_to_range(sheet, Range(30), padding=5.5, limit=32)
         self.assertEqual(Column.ColumnWidth, 32)
-        self.assertTrue(_fit_column_to_range(sheet, Range(70), limit=32))
+        self.assertTrue(fit_column_to_range(sheet, Range(70), limit=32))
 
     def test_long_headers_wrap_without_changing_data_or_shrinking_existing_columns(self) -> None:
         cells = {}
@@ -558,8 +560,8 @@ class WeeklyWorkbookValueTests(unittest.TestCase):
         sheet = SimpleNamespace(Cells=lambda row, col: (row, col), Range=get_range)
         pivot = SimpleNamespace(TableRange1=SimpleNamespace(Row=8, Column=1,
             Columns=SimpleNamespace(Count=2)), DataBodyRange=SimpleNamespace(Row=10))
-        with patch("weekly.workbook._fit_column_to_range", side_effect=[False, True]) as fit, \
-             patch("weekly.workbook._autofit_preserving_hidden_rows") as heights:
+        with patch("weekly.workbook_layout.fit_column_to_range", side_effect=[False, True]) as fit, \
+             patch("weekly.workbook_layout._autofit_preserving_hidden_rows") as heights:
             _fit_pivot_headers(sheet, pivot)
         self.assertEqual(fit.call_count, 2)
         heights.assert_called_once()
