@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from fastapi.testclient import TestClient
+from tests.web_client import authenticated_client as TestClient, configured
 
 import app
 from report_web import retention
@@ -18,6 +18,7 @@ from report_web import report_4
 from weekly import api as weekly_api
 
 
+@configured
 class JobRetentionTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()

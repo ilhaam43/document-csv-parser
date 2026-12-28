@@ -11,6 +11,7 @@ from pathlib import Path
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
+from daily_input_validation import InputValidationError
 from generate_ide_tracking import (
     determine_report_date as determine_ide_report_date,
     output_filename as ide_output_filename,
@@ -18,6 +19,7 @@ from generate_ide_tracking import (
 from pipeline_stage_runner import run_ide_stage
 
 from .common import (
+    public_error,
     download_url,
     job_input_path,
     normalize_upload_job_id,
@@ -188,7 +190,7 @@ def create_router(
                 from reports.ide.list_format import is_list_export
 
                 if not is_list_export(raw_path):
-                    raise ValueError(
+                    raise InputValidationError(
                         "Legacy IDE Dashboard requires the Collabs OTC/MRC CSV. IDE List exports do not."
                     )
             resolved_report_date = determine_ide_report_date(None, raw_path)
@@ -201,10 +203,10 @@ def create_router(
                 job_id,
                 status="failed",
                 completed_at=now_seconds(),
-                error=str(exc),
+                error=public_error(exc),
             )
             discard_failed_upload(job_dir)
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=public_error(exc)) from exc
 
         output_path = (job_dir / ide_output_filename(resolved_report_date)).resolve()
         REPORT_4_JOBS.update(

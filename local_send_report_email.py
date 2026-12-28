@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import getpass
 import json
 import mimetypes
 import os
@@ -105,6 +107,27 @@ def encode_multipart_attachments(fields: dict[str, str], attachments: list[Path]
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
+def report_authorization(server_url: str) -> str:
+    server = urlparse(server_url)
+    if not server.hostname or server.username is not None or not (
+        server.scheme == "https"
+        or (server.scheme == "http" and server.hostname in {"localhost", "127.0.0.1", "::1"})
+    ):
+        raise ValueError("Use the approved HTTPS report server or local loopback.")
+    user = os.getenv("SECM_API_USER") or input("Report username: ")
+    token = os.getenv("SECM_API_TOKEN") or getpass.getpass("Report token: ")
+    return "Basic " + base64.b64encode(f"{user}:{token}".encode()).decode("ascii")
+
+
+def image_request(url: str, server_url: str, authorization: str) -> request.Request:
+    image, server = urlparse(url), urlparse(server_url)
+    if (image.scheme, image.netloc) != (server.scheme, server.netloc):
+        raise ValueError("Screenshot must come from the report server.")
+    req = request.Request(url)
+    req.add_unredirected_header("Authorization", authorization)
+    return req
+
+
 def post_multipart(
     url: str,
     fields: dict[str, str],
@@ -113,6 +136,8 @@ def post_multipart(
     cookie: str | None = None,
     file_field: str = "attachment[]",
     attachments: list[Path] | None = None,
+    *,
+    report_auth: str | None = None,
 ) -> tuple[int, str]:
     if attachments:
         body, content_type = encode_multipart_attachments(fields, [attachment, *attachments])
@@ -122,6 +147,8 @@ def post_multipart(
     if cookie:
         headers["Cookie"] = cookie
     api_request = request.Request(url, data=body, method="POST", headers=headers)
+    if report_auth:
+        api_request.add_unredirected_header("Authorization", report_auth)
     try:
         with request.urlopen(api_request, timeout=timeout) as response:
             return response.status, response.read().decode("utf-8", errors="replace")
@@ -159,6 +186,7 @@ def main() -> int:
     prepare_url = f"{args.server_url.rstrip('/')}/email-report/prepare"
 
     try:
+        authorization = report_authorization(args.server_url)
         print(f"Preparing Report {args.report} screenshots on {args.server_url} ...")
         _, response_body = post_multipart(
             prepare_url,
@@ -171,6 +199,7 @@ def main() -> int:
             workbook,
             timeout=30 * 60,
             file_field="workbook",
+            report_auth=authorization,
         )
         prepared = json.loads(response_body)
         email_message = str(prepared["email_message"])
@@ -189,7 +218,8 @@ def main() -> int:
             for index, public_image in enumerate(public_images, start=1):
                 suffix = Path(urlparse(str(public_image)).path).suffix or ".jpg"
                 image_path = Path(temp_dir) / f"report-{args.report}-image-{index}{suffix}"
-                with request.urlopen(str(public_image), timeout=60) as image_response:
+                req = image_request(str(public_image), args.server_url, authorization)
+                with request.urlopen(req, timeout=60) as image_response:
                     image_path.write_bytes(image_response.read())
                 image_paths.append(image_path)
             status, smtp_body = post_multipart(
@@ -208,7 +238,7 @@ def main() -> int:
             )
         print(f"SMTP API responded {status}: {smtp_body}")
         return 0
-    except (KeyError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
+    except (KeyError, ValueError, RuntimeError, URLError, EOFError) as exc:
         print(f"Email workflow failed: {exc}", file=sys.stderr)
         return 1
 

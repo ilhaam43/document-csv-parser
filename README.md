@@ -7,7 +7,8 @@ standalone commands.
 ## Start Locally
 
 Use Python 3.12 and, for native workbook refresh, Windows with Microsoft Excel.
-Run these commands from the repository root:
+Provision [report access](docs/windows-server-public-deployment.md#report-access)
+first (required even for local uploads). Then run from the repository root:
 
 ```powershell
 python -m venv .venv

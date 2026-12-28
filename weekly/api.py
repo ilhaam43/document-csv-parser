@@ -19,6 +19,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 from report_web import retention
+from report_web.common import PROCESSING_ERROR
 
 from .dates import parse_report_month
 from .finalize import finalize_weekly_data
@@ -272,9 +273,9 @@ def _run_prepare(job_id: str) -> None:
             preparation_dir="preparation",
             preparation_audit=audit,
         )
-    except Exception as exc:
+    except Exception:
         logger.exception("Weekly preparation failed for %s", job_id)
-        _update_state(job_id, status="failed", stage="Preparation failed", error=str(exc))
+        _update_state(job_id, status="failed", stage="Preparation failed", error=PROCESSING_ERROR)
 
 
 def _run_refresh_review(job_id: str) -> None:
@@ -301,9 +302,9 @@ def _run_refresh_review(job_id: str) -> None:
             preparation_audit=audit,
             error=None,
         )
-    except Exception as exc:
+    except Exception:
         logger.exception("Weekly review refresh failed for %s", job_id)
-        _update_state(job_id, status="review_failed", stage="Review refresh failed", error=str(exc))
+        _update_state(job_id, status="review_failed", stage="Review refresh failed", error=PROCESSING_ERROR)
 
 
 def _run_finalize(
@@ -420,9 +421,9 @@ def _run_finalize(
             warnings=warnings,
             output_files=files,
         )
-    except Exception as exc:
+    except Exception:
         logger.exception("Weekly finalization failed for %s", job_id)
-        _update_state(job_id, status="review_failed", stage="Generation failed", error=str(exc))
+        _update_state(job_id, status="review_failed", stage="Generation failed", error=PROCESSING_ERROR)
 
 
 @router.post("/jobs", status_code=202)
@@ -513,8 +514,8 @@ async def start_weekly_job(
     except CancelledError:
         _update_state(normalized_id, status="failed", stage="Upload cancelled")
         raise
-    except Exception as exc:
-        _update_state(normalized_id, status="failed", stage="Upload failed", error=str(exc))
+    except Exception:
+        _update_state(normalized_id, status="failed", stage="Upload failed", error=PROCESSING_ERROR)
         raise
     _update_state(normalized_id, status="queued", stage="Queued for preparation")
     JOB_EXECUTOR.submit(_run_prepare, normalized_id)
@@ -525,6 +526,9 @@ async def start_weekly_job(
 def weekly_job_status(job_id: str) -> dict:
     state = _read_state(job_id)
     response = dict(state)
+    if response.get("error"):
+        # Persisted jobs from older versions may contain raw exception text.
+        response["error"] = PROCESSING_ERROR
     if "processing_elapsed_seconds" in state:
         elapsed = state["processing_elapsed_seconds"]
         if state.get("processing_started_at") is not None:
@@ -709,8 +713,8 @@ async def submit_weekly_review(
     except CancelledError:
         _update_state(job_id, status="waiting_review", stage="Waiting for Catalyst review")
         raise
-    except Exception as exc:
-        _update_state(job_id, status="waiting_review", stage="Waiting for Catalyst review", error=str(exc))
+    except Exception:
+        _update_state(job_id, status="waiting_review", stage="Waiting for Catalyst review", error=PROCESSING_ERROR)
         raise
     _update_state(job_id, status="queued_finalization", stage="Queued for finalization", error=None)
     JOB_EXECUTOR.submit(

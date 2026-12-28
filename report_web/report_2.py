@@ -17,6 +17,7 @@ from csv_to_excel_on_going import (
 from pipeline_stage_runner import StageProcessResult, run_ongoing_stage
 
 from .common import (
+    public_error,
     download_url,
     job_input_path,
     normalize_upload_job_id,
@@ -176,9 +177,9 @@ def create_router(
                 job_id,
                 status="failed",
                 completed_at=now_seconds(),
-                error=str(exc),
+                error=public_error(exc),
             )
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=public_error(exc)) from exc
 
         REPORT_2_JOBS.update(
             job_id,
@@ -273,7 +274,7 @@ def create_router(
         except Exception as exc:
             finish_daily_job(job_dir.name, "failed")
             logger.exception("Report 2 upload conversion failed for job %s", job_dir.name)
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=public_error(exc)) from exc
 
         finish_daily_job(job_dir.name, "succeeded")
         return {
@@ -284,7 +285,7 @@ def create_router(
             "tracking_workbook_filename": tracking_path.name,
             "log_update_status_filename": log_path.name,
             "previous_ongoing_workbook_filename": previous_ongoing_path.name,
-            "output_file": str(output_path),
+            "output_file": output_path.name,
             "download_url": download_url(request, job_dir.name, output_path.name),
             "with_pivot": with_pivot,
         }

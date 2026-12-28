@@ -15,8 +15,11 @@ from fastapi.staticfiles import StaticFiles
 
 from report_excel.automation_lock import excel_process_lock as _excel_process_lock
 from report_web import email, pipeline, report_1, report_2, report_3, report_4, retention
+from report_web.auth import ReportAccess
+from report_web.common import PROCESSING_ERROR
 from report_web.common import now_seconds as _now_seconds
 from report_web.jobs import DAILY_JOB_STORES
+from report_web.limits import RequestLimits
 from weekly import api as weekly_api
 from weekly.api import router as weekly_router
 
@@ -82,28 +85,15 @@ app = FastAPI(
     title="Report CSV Parser API",
     version="1.0.0",
     lifespan=app_lifespan,
+    openapi_url=None,
+    docs_url=None,
+    redoc_url=None,
 )
+app.state.report_limits = RequestLimits()
+app.add_middleware(ReportAccess)
 app.mount("/static", StaticFiles(directory=APP_ROOT / "static"), name="static")
 app.mount("/screenshots", StaticFiles(directory=SCREENSHOT_DIR), name="screenshots")
 app.include_router(weekly_router)
-
-
-@contextlib.contextmanager
-def _initialized_com_thread():
-    """Initialize Windows COM for worker threads that automate Excel."""
-    with EXCEL_COM_LOCK:
-        with _excel_process_lock(pipeline.PIPELINE_EXCEL_TIMEOUT_SECONDS):
-            try:
-                import pythoncom  # type: ignore
-            except ImportError:
-                yield
-                return
-
-            pythoncom.CoInitialize()
-            try:
-                yield
-            finally:
-                pythoncom.CoUninitialize()
 
 
 @contextlib.contextmanager
@@ -213,7 +203,7 @@ def _run_with_excel_watchdog(
                     if timed_out.is_set():
                         return None
                     return result
-                except Exception as exc:
+                except Exception:
                     failed = True
                     logger.exception("%s background conversion failed for job %s", job_label, job_id)
                     if not timed_out.is_set():
@@ -221,7 +211,7 @@ def _run_with_excel_watchdog(
                             job_id,
                             status="failed",
                             completed_at=_now_seconds(),
-                            error=str(exc),
+                            error=PROCESSING_ERROR,
                         )
                     return None
                 finally:
@@ -229,13 +219,13 @@ def _run_with_excel_watchdog(
                     if timed_out.is_set() or failed:
                         _terminate_excel_processes(f"after failed {job_label} job {job_id}")
                     _cleanup_excel_lock_markers(cleanup_dir)
-    except Exception as exc:
+    except Exception:
         logger.exception("%s could not acquire the Excel automation lock for job %s", job_label, job_id)
         set_job(
             job_id,
             status="failed",
             completed_at=_now_seconds(),
-            error=str(exc),
+            error=PROCESSING_ERROR,
         )
         return None
 
@@ -304,10 +294,8 @@ def download_output(job_id: str, filename: str) -> FileResponse:
 
 app.include_router(
     report_1.create_router(
-        app_root=APP_ROOT,
         frontend_page=frontend_page,
         job_directory=_start_api_job_directory,
-        initialized_com_thread=_initialized_com_thread,
         run_locked_excel_stage=_run_locked_excel_stage,
         run_with_excel_watchdog=_run_with_excel_watchdog,
     )

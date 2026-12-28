@@ -7,6 +7,16 @@ from urllib.parse import quote
 
 from fastapi import HTTPException, Request, UploadFile
 
+from daily_input_validation import InputValidationError
+
+
+PROCESSING_ERROR = "Report processing failed. Check the inputs or contact support with the job ID."
+
+
+def public_error(exc: Exception) -> str:
+    """Only explicit input validation messages may cross the HTTP boundary."""
+    return str(exc) if isinstance(exc, InputValidationError) else PROCESSING_ERROR
+
 
 def download_url(request: Request, job_id: str, filename: str) -> str:
     return f"/outputs/{job_id}/{quote(filename)}"

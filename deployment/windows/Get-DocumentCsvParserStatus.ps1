@@ -42,7 +42,7 @@ if ($firewallRules) {
     $firewallRules | Select-Object DisplayName, Enabled, Direction, Action | Format-Table -AutoSize
 }
 else {
-    Write-Warning "Firewall rule not found: $firewallRuleName"
+    Write-Host "No legacy inbound API rule (expected)."
 }
 
 try {

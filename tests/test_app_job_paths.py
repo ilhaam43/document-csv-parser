@@ -8,8 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
+from tests.web_client import authenticated_client as TestClient, configured
 from openpyxl import Workbook
 
 import app as app_module
@@ -61,6 +60,7 @@ def pipeline_uploads():
     }
 
 
+@configured
 class ReportJobPathTests(unittest.TestCase):
     def test_daily_forms_use_hidden_pivot_defaults(self) -> None:
         class PivotInputs(HTMLParser):
@@ -277,6 +277,8 @@ class ReportJobPathTests(unittest.TestCase):
                     payload = client.get(payload["status_url"]).json()
                     self.assertEqual(payload["status"], "succeeded")
                 self.assertEqual(payload["filename"], "Daily Tracking 7 September 2026.xlsx")
+                if not queued:
+                    self.assertEqual(payload["output_file"], payload["filename"])
                 self.assertEqual(payload["elapsed_seconds"], 1.5)
                 download = client.get(payload["download_url"])
                 self.assertEqual(download.status_code, 200)
@@ -287,39 +289,9 @@ class ReportJobPathTests(unittest.TestCase):
                     self.assertTrue(downloaded["downloaded"])
                     self.assertNotIn("download_url", downloaded)
 
-    def test_report_1_legacy_path_resolves_from_app_root_preserving_options(self) -> None:
-        with TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir).resolve()
-            raw = root / "input-today" / "input.csv"
-            raw.parent.mkdir()
-            raw.write_text("quo;status\nQ1;new\n", encoding="utf-8")
-            web = FastAPI()
-            web.include_router(report_1.create_router(
-                app_root=root,
-                frontend_page=app_module.frontend_page,
-                job_directory=app_module._api_job_directory,
-                initialized_com_thread=nullcontext,
-                run_locked_excel_stage=app_module._run_locked_excel_stage,
-                run_with_excel_watchdog=app_module._run_with_excel_watchdog,
-            ))
-            with TestClient(web) as client, patch.object(report_1, "convert_one") as convert:
-                response = client.post("/convert/path", json={
-                    "input_path": "input-today/input.csv", "output_path": "export/result.xlsx",
-                    "delimiter": ";", "encoding": "utf-8", "dedupe": True,
-                })
-            self.assertEqual(response.status_code, 200, response.text)
-            output = root / "export" / "result.xlsx"
-            source, target, options = convert.call_args.args
-            self.assertEqual(source, raw)
-            self.assertEqual(target, output)
-            self.assertEqual(options.delimiter, ";")
-            self.assertEqual(options.encoding, "utf-8")
-            self.assertTrue(options.dedupe)
-            self.assertFalse(options.refresh_template)
-            payload = response.json()
-            self.assertEqual(payload["input_files"], [str(raw)])
-            self.assertEqual(payload["output_files"], [str(output)])
-            self.assertFalse(payload["refresh_template"])
+    def test_path_conversion_is_not_an_http_operation(self) -> None:
+        with TestClient(app_module.app) as client:
+            self.assertEqual(client.post("/convert/path", json={}).status_code, 404)
 
     def test_report_4_honors_client_job_id_for_page_resume(self) -> None:
         with TemporaryDirectory() as temp_dir:

@@ -1,12 +1,36 @@
 # Windows Server Public Deployment
 
-This deploys the FastAPI app natively on Windows Server, runs it as a background Windows service with NSSM, and exposes it at:
+Publish only through an approved HTTPS proxy on this host. Do not expose Uvicorn.
 
-```text
-http://<PUBLIC_SERVER_IP>:8000
+## Report Access
+
+Before starting the web app, provision a unique random token per operator.
+Example for one local session in a private PowerShell terminal with Python installed:
+
+```powershell
+$account = python -c "import secrets,hashlib,json; t=secrets.token_urlsafe(32); print(json.dumps(dict(token=t,digest=hashlib.sha256(t.encode()).hexdigest())))" | ConvertFrom-Json
+$env:SECM_API_USERS = @{operator=$account.digest} | ConvertTo-Json -Compress
+$account.token # transfer once via approved password manager, never into logs
+Remove-Variable account
 ```
 
-The app is intentionally open with no login for this first deployment. Anyone who can reach the URL can use the upload pages.
+Use username `operator` and the generated token as the browser Basic password.
+For production use individual usernames and merge their fingerprints into
+one JSON object (the example replaces the whole map). Never hash human passwords.
+Keep only the fingerprint map in the service's protected environment, not in Git.
+A shell variable does not configure NSSM: provision `SECM_API_USERS` for the
+service or scheduled task via the approved deployment secret manager. Restart
+after adding, rotating or removing an account; drain jobs first. Missing or
+invalid configuration returns 503. No anonymous fallback. Use a dedicated
+browser profile; Basic credentials can persist until the browser exits.
+
+All accounts belong to one trusted reporting team. Authentication does not
+provide per-owner isolation of shared job links. Use an approved identity
+gateway for organizational MFA and restrict network access to the team.
+Only local GET /health can omit login. The browser reuses login for same-origin
+uploads, polls and downloads. Programmatic callers must authenticate each request.
+HTTP `/convert/path` and interactive API docs are retired. For trusted local
+file conversion use `python csv_to_excel.py` (see [CLI examples](docker.md)).
 
 ## Prerequisites
 
@@ -18,7 +42,8 @@ Install these on the Windows Server first:
 - NSSM, available as `nssm.exe` in `PATH` or from a known full path
 - Microsoft Visual C++ runtime, if any Python package requires it
 
-Also confirm the hosting provider firewall, router, or security group allows inbound TCP `8000`. The Windows Firewall rule alone is not enough if the provider blocks the port.
+Allow inbound HTTPS only from approved networks. Remove any previous direct
+TCP 8000 firewall/security group rules after confirming proxy connectivity.
 
 ## Prepare The App Directory
 
@@ -48,7 +73,7 @@ cd C:\Apps\document-csv-parser
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m uvicorn app:app --host 0.0.0.0 --port 8000 --workers 1
+.\.venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8000 --workers 1
 ```
 
 In another PowerShell window on the server:
@@ -103,7 +128,7 @@ The install script:
 - creates `.venv`
 - installs `requirements.txt`
 - creates runtime folders: `input-today`, `output-today`, `output-outgoing`, `output-iphone`, `vlookup-yesterday`, and `logs`
-- opens Windows Firewall inbound TCP `8000`
+- binds to loopback only; does not open a firewall rule
 - installs or updates the NSSM service named `document-csv-parser`
 - configures service stdout/stderr logs in `logs`
 - sets the service to restart on failure and start automatically
@@ -200,26 +225,35 @@ Expected health response:
 
 ## Verify Public Access
 
-From another machine:
+Configure IIS to preserve the approved Host, forward Authorization and Basic
+challenges, replace forwarded headers (including X-Forwarded-Proto: https),
+and proxy **all** paths, including downloads and screenshots. Do not map any
+application directory directly in IIS. Disable caching, redact credentials in
+logs, enforce rate and upload limits and allow long report transfers.
+Only trust the local proxy. Do not enable Basic over plaintext HTTP.
 
-```powershell
-Invoke-RestMethod http://<PUBLIC_SERVER_IP>:8000/health
-```
+### Request limits and incident checks
 
-Then open these pages in a browser:
+The single worker keeps rolling 60-second windows in memory. Per source IP:
+120 anonymous challenges and 10 failed credentials. The latter temporarily
+blocks even valid logins from that IP. **Verify IIS overwrites X-Forwarded-For
+with the actual client address**, or all operators may share one limit.
+Per operator: 300 reads (including polls), 30 writes, at most 10 email
+preparations within those writes. On 429 wait for Retry-After in seconds;
+check job status before retrying a submission. Counters reset on restart.
+Apply complementary shared limits at the proxy, particularly before buffering
+large uploads. Do not add workers to scale the local counters.
 
-```text
-http://<PUBLIC_SERVER_IP>:8000/report-1
-http://<PUBLIC_SERVER_IP>:8000/report-2
-http://<PUBLIC_SERVER_IP>:8000/report-3
-```
+Collect INFO logs for report_web.auth (preparation attempts, not SMTP delivery)
+and WARN for report_web.limits. Restrict access to application logs and
+configure alerting for repeated limits and unusual delivery at the gateway.
+Check generic responses and server logs separately. Do not submit raw logs,
+screen captures, usernames or credentials as public retest evidence.
 
-You can also run:
-
-```powershell
-.\deployment\windows\Test-DocumentCsvParserDeployment.ps1 `
-  -BaseUrl http://<PUBLIC_SERVER_IP>:8000
-```
+Run `Test-DocumentCsvParserDeployment.ps1 -BaseUrl https://<approved-host>`
+from an approved client. Expect 401 challenges, not anonymous pages. Confirm
+the logged-in UI works before switching traffic. Recheck existing services'
+launch parameters; updating source alone does not change NSSM configuration.
 
 ## Service Operations
 
@@ -271,36 +305,20 @@ After the pages load, run an end-to-end upload test in the browser:
 1. Open `/report-1`, upload the raw CSV and yesterday cleaned workbook, then confirm a download link is returned.
 2. Open `/report-2`, upload the tracking workbook, log update CSV, and previous ongoing workbook, then confirm a download link is returned.
 3. Open `/report-3`, upload the tracking workbook and previous iPhone workbook, then confirm a download link is returned.
-4. Open a returned download link from a different public machine.
+4. Check Report 4, Pipeline and Weekly through review. Check that anonymous
+   access fails before downloading with the signed-in browser.
 5. Restart Windows Server and confirm the service starts automatically.
 
-## Security Notes
+## Protected Email Screenshots
 
-This deployment exposes the app by raw public IP with no HTTPS and no authentication.
-
-Minimum hardening before public use:
-
-- Keep Windows Server patched.
-- Run the service under a dedicated Windows user instead of Administrator.
-- Monitor disk usage in the output folders.
-- Keep uploaded reference workbooks and generated outputs out of source control.
-- Limit upload size at a proxy or network layer if possible.
-
-Recommended later upgrade:
-
-- Put IIS or another reverse proxy in front of Uvicorn.
-- Add HTTPS with a real domain name.
-- Add authentication before sharing the URL broadly.
-
-## Public Email Screenshots
-
-Email Reports 1-4 publish JPG captures under
-`screenshots/YYYY-MM-DD/HHMMSSffffff` and serve them from
-`https://auto-report-secm.lintasarta.dev/screenshots/YYYY-MM-DD/HHMMSSffffff/fileN.jpg`.
-The default local directory is `<application-root>\\screenshots`. Override it with
-`SCREENSHOT_ROOT` when the reverse proxy maps `/screenshots` to another directory,
-or override the public prefix with `SCREENSHOT_BASE_URL`.
-Override the timestamp directory format with `SCREENSHOT_TIMESTAMP_FORMAT`.
+Set `SECM_EMAIL_RECIPIENTS` to a comma-separated list of approved exact recipient
+addresses; missing means preparation is disabled. Enforce delivery policy on
+the SMTP gateway too. Set `SCREENSHOT_BASE_URL` to the same HTTPS origin plus
+`/screenshots`. Keep `SCREENSHOT_ROOT` private. Email clients without login
+may not render linked images; verify attachments with a test recipient.
+The local sender prompts for username/token or accepts client-only
+`SECM_API_USER` and `SECM_API_TOKEN` from a secret manager. Do not put tokens
+in CLI arguments. Download the updated sender after upgrading.
 
 The server does not call the VPN-only SMTP API. Download
 `/tools/local_send_report_email.py` to a VPN-connected local computer and run:
@@ -312,6 +330,5 @@ python .\local_send_report_email.py `
   --to "recipient@example.com"
 ```
 
-Use `--smtp-cookie "ci_session=..."` only when the SMTP endpoint requires the
-session cookie. Use `--prepare-only` to publish and verify screenshots without
-sending an email.
+Use the client environment variable `SMTP_API_COOKIE` only when required.
+Use `--prepare-only` to verify screenshot preparation without delivery.

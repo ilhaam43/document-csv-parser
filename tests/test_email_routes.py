@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
+from tests.web_client import authenticated_client as TestClient, configured
 
 import app
 from report_web import email
@@ -13,6 +13,7 @@ from send_report_2_email import REPORT_2_IMAGE_IDS
 from send_report_4_email import REPORT_4_IMAGE_IDS
 
 
+@configured
 class EmailRoutesTests(unittest.TestCase):
     def test_prepare_routes_capture_the_expected_images_without_smtp(self) -> None:
         report_1_ids = (
@@ -107,13 +108,8 @@ class EmailRoutesTests(unittest.TestCase):
                                 self.assertEqual(result["image_filenames"], expected_files[number])
                                 self.assertEqual(result["ranges"], ["A1:B2"] * len(content_ids))
                                 self.assertNotIn("image_filename", result)
-                            if number == 1:
-                                self.assertEqual(Path(result["image_dir"]).name, "images")
-                            else:
-                                self.assertEqual(
-                                    Path(result["image_path"]).name,
-                                    f"reference - report-{number}-pivot.png",
-                                )
+                            self.assertNotIn("image_dir", result)
+                            self.assertNotIn("image_path", result)
                 send.assert_not_called()
 
     def test_legacy_email_page_and_sender_download(self) -> None:

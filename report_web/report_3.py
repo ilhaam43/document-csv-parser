@@ -16,6 +16,7 @@ from generate_iphone_tracking import default_output_path as iphone_default_outpu
 from pipeline_stage_runner import StageProcessResult, run_iphone_stage
 
 from .common import (
+    public_error,
     download_url,
     job_input_path,
     normalize_upload_job_id,
@@ -161,9 +162,9 @@ def create_router(
                 job_id,
                 status="failed",
                 completed_at=now_seconds(),
-                error=str(exc),
+                error=public_error(exc),
             )
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=public_error(exc)) from exc
 
         REPORT_3_JOBS.update(
             job_id,
@@ -239,7 +240,7 @@ def create_router(
             finish_daily_job(job_dir.name, "failed")
             if not isinstance(exc, InputValidationError):
                 logger.exception("Report 3 upload conversion failed for job %s", job_dir.name)
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=public_error(exc)) from exc
 
         finish_daily_job(job_dir.name, "succeeded")
         return {
@@ -249,7 +250,7 @@ def create_router(
             "filename": output_path.name,
             "tracking_workbook_filename": tracking_path.name,
             "previous_iphone_workbook_filename": reference_path.name,
-            "output_file": str(output_path),
+            "output_file": output_path.name,
             "download_url": download_url(request, job_dir.name, output_path.name),
         }
 

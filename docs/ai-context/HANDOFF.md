@@ -1,5 +1,14 @@
 # Current Handoff
 
+**Security checkpoint:** Follow-up implemented locally: request limits and
+sanitized job/API errors. Restart after draining jobs to pick up changes.
+API authentication and HTTP path converter removal
+implemented locally, not deployed. See [PROGRESS](PROGRESS.md) for test limits.
+Before restarting, provision accounts and verify the [HTTPS proxy and
+email settings](../windows-server-public-deployment.md#report-access).
+Scope: security patch for dev only. Pending Weekly work is separate.
+Production rollout and security retest remain pending.
+
 **Checkpoint: 2026-12-18.** The Weekly Mobile PPT missing-week fix passed
 local W50 replay and W38 chart parity and was pushed to `dev` in `09d1f89`.
 The layout extraction is tracked separately from the W50 fix. See

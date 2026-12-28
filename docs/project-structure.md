@@ -15,7 +15,7 @@
   owns shared runtime configuration, Excel locking, and output downloads.
 - `report_web/` holds the Report 1 through 4 and Pipeline routes, job handling,
   and shared upload helpers. Reports 1 through 3 submit the same Excel stages
-  as the Daily Pipeline. Report 1 also owns the legacy `/convert/path` API.
+  as the Daily Pipeline. `report_web/auth.py` guards all HTTP routes.
 - `report_web/jobs.py` owns in-memory status for Daily and Pipeline. Each route
   keeps its own store and executor; `report_web/retention.py` manages on-disk
   cleanup and downloads. Weekly keeps its separate on-disk Catalyst job state
@@ -83,8 +83,7 @@ Microsoft Excel and do not replace native workbook verification.
 
 For route changes, test valid and invalid uploads, job status, and download.
 For Reports 1 through 3, check the affected stage in the Daily Pipeline as
-well. For Report 1, also verify that `/convert/path` resolves relative paths
-from the application root and accepts the existing JSON options.
+well. Verify `/convert/path` stays unavailable even with valid login.
 For Report 4, check both the IDE List export without Collabs and the legacy
 Dashboard with its Collabs CSV. Use the same sample inputs on Windows with
 Excel before and after the change. Compare workbook values, formulas, pivot

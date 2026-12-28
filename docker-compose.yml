@@ -3,11 +3,14 @@ services:
     build: .
     container_name: report-csv-api
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - ./input-today:/app/input-today
       - ./output-today:/app/output-today
       - ./vlookup-yesterday:/app/vlookup-yesterday:ro
     environment:
+      SECM_API_USERS: "${SECM_API_USERS:-}"
+      SECM_EMAIL_RECIPIENTS: "${SECM_EMAIL_RECIPIENTS:-}"
+      FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-127.0.0.1}"
       CSV_TO_EXCEL_SKIP_TEMPLATE_REFRESH: "1"
     restart: unless-stopped

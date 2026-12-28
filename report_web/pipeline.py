@@ -27,6 +27,7 @@ from pipeline_stage_runner import run_daily_stage, run_iphone_stage, run_ongoing
 
 from . import report_1, report_2, report_3
 from .common import (
+    public_error,
     download_url,
     job_input_path,
     normalize_upload_job_id,
@@ -315,9 +316,9 @@ def create_router(
                 job_id,
                 status="failed",
                 completed_at=now_seconds(),
-                error=str(exc),
+                error=public_error(exc),
             )
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=public_error(exc)) from exc
 
         input_filenames = {
             f"{upload.field}_filename": path.name
@@ -395,7 +396,9 @@ def create_router(
             raise
         except Exception as exc:
             finish_daily_job(job_dir.name, "failed")
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if not isinstance(exc, InputValidationError):
+                logger.exception("Pipeline conversion failed for job %s", job_dir.name)
+            raise HTTPException(status_code=400, detail=public_error(exc)) from exc
 
         finish_daily_job(job_dir.name, "succeeded")
         return {

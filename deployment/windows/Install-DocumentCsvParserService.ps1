@@ -120,26 +120,9 @@ finally {
     Pop-Location
 }
 
-if (-not $SkipFirewall) {
-    $firewallRuleName = "Document CSV Parser API $Port"
-    $firewallRule = Get-NetFirewallRule -DisplayName $firewallRuleName -ErrorAction SilentlyContinue
-    if (-not $firewallRule) {
-        Write-Host "Opening Windows Firewall inbound TCP port $Port"
-        New-NetFirewallRule `
-            -DisplayName $firewallRuleName `
-            -Direction Inbound `
-            -Protocol TCP `
-            -LocalPort $Port `
-            -Action Allow | Out-Null
-    }
-    else {
-        Set-NetFirewallRule -DisplayName $firewallRuleName -Enabled True -Action Allow | Out-Null
-        Write-Host "Firewall rule already exists: $firewallRuleName"
-    }
-}
-
+# Keep -SkipFirewall compatible; only the HTTPS reverse proxy needs inbound access.
 $nssm = Resolve-Executable -Command $NssmPath
-$pythonArgs = "-m uvicorn app:app --host 0.0.0.0 --port $Port --workers 1 --proxy-headers --forwarded-allow-ips=*"
+$pythonArgs = "-u -m uvicorn app:app --host 127.0.0.1 --port $Port --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1"
 $stdoutLog = Join-Path $AppPath "logs\service-out.log"
 $stderrLog = Join-Path $AppPath "logs\service-error.log"
 $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
@@ -157,7 +140,7 @@ Invoke-Native -FilePath $nssm -Arguments @("set", $ServiceName, "AppParameters",
 Invoke-Native -FilePath $nssm -Arguments @("set", $ServiceName, "AppDirectory", $AppPath)
 Invoke-Native -FilePath $nssm -Arguments @("set", $ServiceName, "AppStdout", $stdoutLog)
 Invoke-Native -FilePath $nssm -Arguments @("set", $ServiceName, "AppStderr", $stderrLog)
-Invoke-Native -FilePath $nssm -Arguments @("set", $ServiceName, "AppEnvironmentExtra", "PYTHONUNBUFFERED=1")
+# Preserve service-specific environment settings on upgrade.
 Invoke-Native -FilePath $nssm -Arguments @("set", $ServiceName, "AppRotateFiles", "1")
 Invoke-Native -FilePath $nssm -Arguments @("set", $ServiceName, "AppRotateOnline", "1")
 Invoke-Native -FilePath $nssm -Arguments @("set", $ServiceName, "AppRotateBytes", "10485760")

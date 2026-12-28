@@ -1,32 +1,22 @@
 from __future__ import annotations
 
-import contextlib
-import io
 import logging
-import time
 import uuid
 from asyncio import CancelledError
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from types import SimpleNamespace
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from csv_to_excel import (
-    ConvertOptions,
-    convert_many,
-    convert_one,
-    output_filename_from_csv_path,
-    resolve_csv_files,
-    resolve_output_path,
-)
+from csv_to_excel import output_filename_from_csv_path
 from pipeline_stage_runner import StageProcessResult, run_daily_stage
 
 from .common import (
+    public_error,
     download_url,
     job_input_path,
     normalize_upload_job_id,
@@ -59,72 +49,12 @@ class ConvertPathRequest(BaseModel):
 
 def create_router(
     *,
-    app_root: Path,
     frontend_page: Callable[[str], FileResponse],
     job_directory: Callable[[str], Path],
-    initialized_com_thread: Callable[[], contextlib.AbstractContextManager[None]],
     run_locked_excel_stage: Callable[..., StageProcessResult],
     run_with_excel_watchdog: Callable[..., dict[str, object] | None],
 ) -> APIRouter:
     router = APIRouter()
-
-    def _resolve_path(value: str | Path) -> Path:
-        path = Path(value)
-        if path.is_absolute():
-            return path
-        return (app_root / path).resolve()
-
-    def _run_conversion(
-        input_path: Path,
-        output_path: Path | None,
-        request: ConvertPathRequest,
-        lookup_workbook: Path | None = None,
-    ) -> dict[str, object]:
-        csv_files = resolve_csv_files(input_path)
-        args = SimpleNamespace(output=output_path, combine=request.combine)
-        resolved_output = resolve_output_path(input_path, csv_files, args).resolve()
-        options = ConvertOptions(
-            output=resolved_output,
-            delimiter=request.delimiter,
-            encoding=request.encoding,
-            normalize_headers=request.normalize_headers,
-            keep_empty=request.keep_empty,
-            drop_empty_columns=request.drop_empty_columns,
-            dedupe=request.dedupe,
-            infer_types=request.infer_types,
-            combine=request.combine,
-            refresh_template=request.refresh_template,
-            lookup_workbook=lookup_workbook,
-        )
-
-        stdout = io.StringIO()
-        stderr = io.StringIO()
-        started = time.perf_counter()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            with initialized_com_thread():
-                if len(csv_files) == 1 and input_path.is_file():
-                    convert_one(csv_files[0], resolved_output, options)
-                    output_files = [resolved_output]
-                else:
-                    convert_many(csv_files, options)
-                    if request.combine:
-                        output_files = [resolved_output]
-                    else:
-                        output_files = [
-                            resolved_output / output_filename_from_csv_path(csv_path)
-                            for csv_path in csv_files
-                        ]
-        elapsed_seconds = time.perf_counter() - started
-
-        return {
-            "elapsed_seconds": round(elapsed_seconds, 3),
-            "input_files": [str(path) for path in csv_files],
-            "output_path": str(resolved_output),
-            "output_files": [str(path) for path in output_files],
-            "stdout": stdout.getvalue().strip(),
-            "stderr": stderr.getvalue().strip(),
-            "refresh_template": request.refresh_template,
-        }
 
     def _run_report_1_upload_job(
         job_id: str,
@@ -213,16 +143,6 @@ def create_router(
             response["download_url"] = download_url(request, job_id, str(job["filename"]))
         return response
 
-    @router.post("/convert/path")
-    async def convert_path(request: ConvertPathRequest) -> dict[str, object]:
-        input_path = _resolve_path(request.input_path)
-        output_path = _resolve_path(request.output_path) if request.output_path else None
-        try:
-            return await run_in_threadpool(_run_conversion, input_path, output_path, request)
-        except Exception as exc:
-            logger.exception("Path conversion failed for input %s", input_path)
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
     @router.post("/convert/upload/jobs")
     async def start_report_1_upload_job(
         request: Request,
@@ -271,9 +191,9 @@ def create_router(
                 job_id,
                 status="failed",
                 completed_at=now_seconds(),
-                error=str(exc),
+                error=public_error(exc),
             )
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=public_error(exc)) from exc
 
         conversion_request = ConvertPathRequest(
             input_path=str(input_path),
@@ -391,7 +311,7 @@ def create_router(
         except Exception as exc:
             finish_daily_job(job_dir.name, "failed")
             logger.exception("Report 1 upload conversion failed for job %s", job_dir.name)
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail=public_error(exc)) from exc
 
         finish_daily_job(job_dir.name, "succeeded")
         return {
@@ -401,7 +321,7 @@ def create_router(
             "filename": output_path.name,
             "raw_data_filename": input_path.name,
             "yesterday_cleaned_data_filename": lookup_workbook_path.name,
-            "output_file": str(output_path),
+            "output_file": output_path.name,
             "download_url": download_url(request, job_dir.name, output_path.name),
             "refresh_template": refresh_template,
         }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 import uuid
 from collections.abc import Callable
@@ -108,6 +109,12 @@ def create_router(*, app_root: Path, frontend_page: Callable[[str], FileResponse
             raise HTTPException(status_code=400, detail="workbook must be an .xlsx or .xlsm file.")
         if not recipient.strip():
             raise HTTPException(status_code=400, detail="recipient is required.")
+        allowed = {
+            address.strip().casefold()
+            for address in os.getenv("SECM_EMAIL_RECIPIENTS", "").split(",")
+        }
+        if recipient.strip().casefold() not in allowed:
+            raise HTTPException(status_code=403, detail="Recipient not approved.")
         if any(f"cid:{content_id}" not in message for content_id in content_ids):
             raise HTTPException(status_code=400, detail=missing_ids_detail)
 
@@ -121,19 +128,13 @@ def create_router(*, app_root: Path, frontend_page: Callable[[str], FileResponse
             result = await run_in_threadpool(
                 _capture_report, app_root, report_number, workbook_path
             )
-            if report_number == 1:
-                result["image_dir"] = str(job_dir / "images")
-            else:
-                result["image_path"] = str(
-                    job_dir / f"{workbook_path.stem} - report-{report_number}-pivot.png"
-                )
             return _prepared_email_result(
                 result, message, content_ids, recipient.strip(), subject.strip()
             )
         except Exception as exc:
             label = "Email report" if report_number == 1 else f"Report {report_number} email"
             logger.exception("%s failed for %s", label, workbook_path)
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail="Could not prepare report images.") from exc
 
     @router.get("/email-report-1")
     def email_report_page() -> FileResponse:

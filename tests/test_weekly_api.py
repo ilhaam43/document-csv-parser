@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
+from tests.web_client import authenticated_client as TestClient, configured
 
 from app import app
 from weekly import api as weekly_api
@@ -17,6 +17,7 @@ from weekly.io import iter_master_csv
 from weekly.rules import build_master_record
 
 
+@configured
 class WeeklyApiTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = TemporaryDirectory()

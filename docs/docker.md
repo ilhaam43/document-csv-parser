@@ -41,26 +41,17 @@ Start the FastAPI service:
 docker compose up --build
 ```
 
-The API listens on `http://localhost:8000`.
-
-Health check:
-
-```powershell
-Invoke-RestMethod http://localhost:8000/health
-```
-
-Convert the mounted `.\input-today` folder and write to `.\output-today`:
-
-```powershell
-Invoke-RestMethod http://localhost:8000/convert/path -Method Post `
-  -ContentType 'application/json' `
-  -Body '{"input_path":"input-today","output_path":"output-today","refresh_template":false}'
-```
+Set [report access](windows-server-public-deployment.md#report-access)
+before starting Compose. The host port is loopback only. Use an approved
+HTTPS reverse proxy with `FORWARDED_ALLOW_IPS` set to its exact trusted peer
+address as seen by the container, never a wildcard. Preserve Host, forward
+Authorization, and overwrite forwarded headers. Plain HTTP via a Docker bridge
+is not direct loopback. Use CLI examples above for file paths.
 
 Upload one raw CSV plus yesterday's cleaned Excel workbook and receive a JSON success response:
 
 ```powershell
-curl.exe -X POST http://localhost:8000/convert/upload `
+curl.exe --user operator -X POST https://<approved-host>/convert/upload `
   -F "raw_data=@.\input-today\report.csv;type=text/csv" `
   -F "yesterday_cleaned_data=@.\vlookup-yesterday\Daily Tracking 23 April 2026.xlsx;type=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" `
   -F "refresh_template=false"

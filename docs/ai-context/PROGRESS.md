@@ -1,5 +1,26 @@
 # Progress And Validation
 
+## API access remediation (local, not deployed)
+
+- Follow-up: report_web/limits.py and auth.py enforce separate rolling budgets,
+  log limit events and email preparation attempts. Daily, Pipeline, Weekly
+  and email HTTP errors no longer forward raw exceptions; keep curated upload
+  validation. Synchronous output_file is now a basename. Email responses use
+  public_images, not image_dir/image_path. No generator changes.
+- Latest suite: 549 tests including 2 skips, no failures. Ruff and Compose
+  config passed. Docker engine unavailable for build. Prior loopback test
+  predates these follow-up changes. Recheck after service restart.
+
+- DLDV-ARS-01, DPATH-003, EXP-PATH4-001: app.py and report_web/auth.py
+  gate HTTP before parsing. report_web/report_1.py retires the path handler;
+  report_web/email.py and local_send_report_email.py restrict preparation
+  and scope credentials. Updated Windows, Compose, docs and route tests.
+- 544 unittest cases, 2 skipped, no failures. Ruff checks, Compose config,
+  PowerShell syntax and local Uvicorn checks passed (anonymous challenge,
+  signed-in report pages and static JS, retired endpoint, local health).
+  No real Excel, SMTP, IIS or deployed VA retest. Windows execution policy
+  prevented running the deployment verification script. See TODO.
+
 ## 2026-12-18: Weekly Mobile Missing-Week Fix
 
 - Changed `weekly/presentation.py` and `tests/test_weekly_presentation.py`:
