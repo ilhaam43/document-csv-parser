@@ -707,10 +707,11 @@ def add_pivot_tables_via_com(output_path: Path, on_progress_name: str, target_he
     wb = None
     try:
         xl = win32com.client.DispatchEx("Excel.Application")
+        xl.AutomationSecurity = 3  # msoAutomationSecurityForceDisable
         xl.Visible = False
         xl.DisplayAlerts = False
 
-        wb = xl.Workbooks.Open(str(output_path.resolve()))
+        wb = xl.Workbooks.Open(str(output_path.resolve()), UpdateLinks=0)
         data_sheet = None
         progress_sheet = None
         for sheet in wb.Sheets:
@@ -1010,11 +1011,12 @@ def add_pivot_sheet_via_com(
     source_wb = None
     try:
         xl = win32com.client.DispatchEx("Excel.Application")
+        xl.AutomationSecurity = 3  # msoAutomationSecurityForceDisable
         xl.Visible = False
         xl.DisplayAlerts = False
 
-        target_wb = xl.Workbooks.Open(str(output_path.resolve()))
-        source_wb = xl.Workbooks.Open(str(source_workbook_path.resolve()))
+        target_wb = xl.Workbooks.Open(str(output_path.resolve()), UpdateLinks=0)
+        source_wb = xl.Workbooks.Open(str(source_workbook_path.resolve()), UpdateLinks=0)
 
         data_sheet = None
         for sheet in target_wb.Sheets:
@@ -1594,11 +1596,12 @@ def update_template_workbook_via_com(
             profile_last = now
 
         xl = win32com.client.DispatchEx("Excel.Application")
+        xl.AutomationSecurity = 3  # msoAutomationSecurityForceDisable
         xl.Visible = False
         xl.DisplayAlerts = False
 
-        target_wb = xl.Workbooks.Open(str(output_path.resolve()))
-        generated_wb = xl.Workbooks.Open(str(generated_workbook_path.resolve()))
+        target_wb = xl.Workbooks.Open(str(output_path.resolve()), UpdateLinks=0)
+        generated_wb = xl.Workbooks.Open(str(generated_workbook_path.resolve()), UpdateLinks=0)
         _profile("open Excel workbooks")
 
         def _sheet_by_name(workbook, sheet_name: str):

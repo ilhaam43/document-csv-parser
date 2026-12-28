@@ -1,6 +1,24 @@
 # Progress And Validation
 
-## API access remediation (local, not deployed)
+## Local follow-up after 77dd646
+
+- DLDV-ARS-02/03/04, EKYC-008, DSSTI-003 and related controls: see
+  report_web/{auth,email,limits,uploads,common,jobs}.py, app.py, report
+  routes, weekly/api.py, static and templates. Added shared upload checks,
+  email header checks and audit logging, server reservations and Excel
+  automation safeguards. These are mitigations, not VA closure.
+- Local suite: 555 tests, 2 skipped, 0 failures including tests/test_upload_controls.py.
+  Read-only preflight accepted 20 files across W51, IDE Nov 20 and Pipeline Nov 2.
+  Chrome verified authenticated reservations and submission IDs on six forms
+  with intercepted job uploads. No Excel end-to-end, SMTP or production test.
+
+## API access remediation (dev, not deployed)
+
+- Security patch `77dd646` pushed to dev. Isolated patch suite: 547 tests,
+  2 skipped, no failures. Indonesian [DevOps runbook](../devops-secm-id.md)
+  added locally. Parsed all seven PowerShell blocks and tested synthetic
+  account creation, addition, rotation, removal and API digest-map parsing.
+  No production credentials, service changes, SMTP or rollout.
 
 - Follow-up: report_web/limits.py and auth.py enforce separate rolling budgets,
   log limit events and email preparation attempts. Daily, Pipeline, Weekly

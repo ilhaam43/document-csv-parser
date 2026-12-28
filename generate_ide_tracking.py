@@ -2620,6 +2620,7 @@ def update_workbook_via_com(
     percentage_scratch = None
     try:
         excel = win32com.client.DispatchEx("Excel.Application")
+        excel.AutomationSecurity = 3  # msoAutomationSecurityForceDisable
         excel.Visible = False
         excel.DisplayAlerts = False
         excel.ScreenUpdating = False

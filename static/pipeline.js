@@ -50,18 +50,6 @@ function clearActiveJob() {
   }
 }
 
-function createJobId() {
-  if (window.crypto && typeof window.crypto.randomUUID === "function") {
-    return window.crypto.randomUUID().replaceAll("-", "");
-  }
-
-  const bytes = new Uint8Array(16);
-  window.crypto.getRandomValues(bytes);
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
-}
-
 function formatDuration(totalSeconds) {
   const seconds = Math.max(0, Math.round(Number(totalSeconds) || 0));
   const minutes = Math.floor(seconds / 60);
@@ -257,17 +245,17 @@ form.addEventListener("submit", async (event) => {
   button.disabled = true;
 
   const started = Date.now();
-  const jobId = createJobId();
-  const activeJob = {
-    statusUrl: `/jobs/pipeline/${jobId}`,
-    startedAt: started,
-    filename: "daily-pipeline-output.zip",
-  };
-  saveActiveJob(activeJob);
-  startProgressTimer(started);
-
+  let activeJob;
   try {
     const body = new FormData(form);
+    const { job_id: jobId } = await fetchJson("/api/job-reservations", { method: "POST" });
+    activeJob = {
+      statusUrl: `/jobs/pipeline/${jobId}`,
+      startedAt: started,
+      filename: "daily-pipeline-output.zip",
+    };
+    saveActiveJob(activeJob);
+    startProgressTimer(started);
     body.set("job_id", jobId);
 
     const queued = await fetchJson("/convert/pipeline/upload/jobs", {
@@ -279,7 +267,7 @@ form.addEventListener("submit", async (event) => {
     saveActiveJob(activeJob);
     await monitorActiveJob(activeJob);
   } catch (error) {
-    if (isTransientFetchError(error) && !pageIsUnloading) {
+    if (activeJob && isTransientFetchError(error) && !pageIsUnloading) {
       statusBox.className = "status-box";
       statusBox.textContent = "Connection interrupted. Checking pipeline job status...";
       await monitorActiveJob(activeJob);

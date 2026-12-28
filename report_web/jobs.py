@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import time
+import uuid
+
 from collections.abc import Callable
 from pathlib import Path
 from threading import Lock
@@ -10,6 +13,35 @@ from fastapi import HTTPException
 
 from .common import now_seconds
 from .retention import finish_daily_job
+
+
+class JobReservations:
+    """Single-use IDs keep pre-upload page resume without trusting browser-generated paths."""
+
+    def __init__(self):
+        self._pending: dict[str, tuple[str, float]] = {}
+        self._lock = Lock()
+
+    def issue(self, operator: str) -> str:
+        with self._lock:
+            now = time.monotonic()
+            while self._pending:
+                oldest = next(iter(self._pending))
+                if self._pending[oldest][1] > now:
+                    break
+                del self._pending[oldest]
+            if len(self._pending) >= 4096:
+                raise HTTPException(429, "Too many pending uploads.")
+            job_id = uuid.uuid4().hex
+            self._pending[job_id] = operator, now + 1800
+            return job_id
+
+    def consume(self, job_id: str, operator: str) -> None:
+        with self._lock:
+            pending = self._pending.get(job_id)
+            if not pending or pending[0] != operator or pending[1] <= time.monotonic():
+                raise HTTPException(409, "Upload reservation unavailable. Reload and try again.")
+            del self._pending[job_id]
 
 
 class DailyJobStore:

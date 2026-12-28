@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from tests.web_client import authenticated_client as TestClient, configured
+from tests.web_client import authenticated_client as TestClient, configured, reserve_id, XLSX, PPTX
 
 from app import app
 from weekly import api as weekly_api
@@ -136,30 +136,30 @@ class WeeklyApiTests(unittest.TestCase):
                report_month: str | None = None, output_services: str = "mobile"):
         files = {
             "bq_csv": ("source.csv", b"quote_num\nQ1\n", "text/csv"),
-            "previous_master": ("master.xlsx", b"master", "application/octet-stream"),
-            "previous_mobile": ("mobile.xlsx", b"mobile", "application/octet-stream"),
-            "holiday_workbook": ("holidays.xlsx", b"holidays", "application/octet-stream"),
+            "previous_master": ("master.xlsx", XLSX, "application/octet-stream"),
+            "previous_mobile": ("mobile.xlsx", XLSX, "application/octet-stream"),
+            "holiday_workbook": ("holidays.xlsx", XLSX, "application/octet-stream"),
         }
         if with_ppt:
-            files["previous_ppt"] = ("mobile.pptx", b"pptx", "application/octet-stream")
+            files["previous_ppt"] = ("mobile.pptx", PPTX, "application/octet-stream")
         if output_services in {"m2m", "both"}:
-            files["previous_m2m"] = ("m2m.xlsx", b"m2m", "application/octet-stream")
+            files["previous_m2m"] = ("m2m.xlsx", XLSX, "application/octet-stream")
             if with_ppt:
-                files["previous_m2m_ppt"] = ("m2m.pptx", b"m2m-pptx", "application/octet-stream")
+                files["previous_m2m_ppt"] = ("m2m.pptx", PPTX, "application/octet-stream")
         if output_services == "m2m":
             files.pop("previous_mobile")
         return self.client.post(
             "/api/weekly/jobs",
             files=files,
             data={"report_date": "2026-09-24", "report_week": "38",
-                  "report_month": report_month or "2026-09", "job_id": job_id or uuid.uuid4().hex,
+                  "report_month": report_month or "2026-09", "job_id": job_id or reserve_id(),
                   "output_services": output_services},
         )
 
     def test_selected_report_templates_are_required_before_starting_job(self) -> None:
         files = {
-            "bq_csv": ("bq.csv", b"source"), "previous_master": ("master.xlsx", b"master"),
-            "holiday_workbook": ("holidays.xlsx", b"holidays"),
+            "bq_csv": ("bq.csv", b"source"), "previous_master": ("master.xlsx", XLSX),
+            "holiday_workbook": ("holidays.xlsx", XLSX),
         }
         with patch.object(weekly_api.JOB_EXECUTOR, "submit") as submit:
             for selection in ("mobile", "m2m", "both", "unknown"):
@@ -171,9 +171,9 @@ class WeeklyApiTests(unittest.TestCase):
 
     def test_legacy_requests_without_output_selection_still_default_to_mobile(self) -> None:
         files = {
-            "bq_csv": ("bq.csv", b"source"), "previous_master": ("master.xlsx", b"master"),
-            "previous_mobile": ("mobile.xlsx", b"mobile"),
-            "holiday_workbook": ("holidays.xlsx", b"holidays"),
+            "bq_csv": ("bq.csv", b"source"), "previous_master": ("master.xlsx", XLSX),
+            "previous_mobile": ("mobile.xlsx", XLSX),
+            "holiday_workbook": ("holidays.xlsx", XLSX),
         }
         with patch.object(weekly_api.JOB_EXECUTOR, "submit"):
             response = self.client.post("/api/weekly/jobs", files=files,
@@ -731,7 +731,7 @@ class WeeklyApiTests(unittest.TestCase):
         with patch.object(weekly_api.JOB_EXECUTOR, "submit"):
             job_id = self._start(with_ppt=True).json()["job_id"]
         job_dir = self.root / job_id
-        self.assertEqual((job_dir / "input" / "previous-mobile.pptx").read_bytes(), b"pptx")
+        self.assertEqual((job_dir / "input" / "previous-mobile.pptx").read_bytes(), PPTX)
 
         def finalize(**kwargs):
             output = kwargs["output_dir"]
@@ -790,7 +790,7 @@ class WeeklyApiTests(unittest.TestCase):
             response = self.client.post(
                 f"/api/weekly/jobs/{job_id}/finalize",
                 files={
-                    "catalyst_review": ("review.xlsx", b"checkpoint", "application/octet-stream"),
+                    "catalyst_review": ("review.xlsx", XLSX, "application/octet-stream"),
                     "manual_decisions": ("decisions.csv", decisions, "text/csv"),
                     "slide_review": ("slide.csv", b"workbook,cell,value,reviewed_by,review_reason\n", "text/csv"),
                 },
@@ -808,9 +808,9 @@ class WeeklyApiTests(unittest.TestCase):
     def test_business_report_week_is_required_and_validated(self) -> None:
         files = {
             "bq_csv": ("source.csv", b"quote_num\nQ1\n", "text/csv"),
-            "previous_master": ("master.xlsx", b"master", "application/octet-stream"),
-            "previous_mobile": ("mobile.xlsx", b"mobile", "application/octet-stream"),
-            "holiday_workbook": ("holidays.xlsx", b"holidays", "application/octet-stream"),
+            "previous_master": ("master.xlsx", XLSX, "application/octet-stream"),
+            "previous_mobile": ("mobile.xlsx", XLSX, "application/octet-stream"),
+            "holiday_workbook": ("holidays.xlsx", XLSX, "application/octet-stream"),
         }
         with patch.object(weekly_api.JOB_EXECUTOR, "submit") as submit:
             response = self.client.post(

@@ -15,11 +15,12 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
 from report_web import retention
-from report_web.common import PROCESSING_ERROR
+from daily_input_validation import InputValidationError
+from report_web.common import PROCESSING_ERROR, normalize_upload_job_id, save_upload_file, upload_error
 
 from .dates import parse_report_month
 from .finalize import finalize_weekly_data
@@ -32,7 +33,6 @@ from .workbook import write_weekly_workbook
 
 logger = logging.getLogger(__name__)
 JOB_ROOT = Path(__file__).resolve().parents[1] / "generated" / "weekly" / "api-jobs"
-MAX_UPLOAD_BYTES = 300 * 1024 * 1024
 JOB_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="weekly")
 STATE_LOCK = retention.LOCK
 PROCESSING_STATUSES = frozenset({
@@ -156,14 +156,10 @@ def _write_report_archive(job_dir: Path, files: list[str]) -> Path:
 
 
 async def _save_upload(upload: UploadFile, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    size = 0
-    with path.open("wb") as handle:
-        while chunk := await upload.read(1024 * 1024):
-            size += len(chunk)
-            if size > MAX_UPLOAD_BYTES:
-                raise HTTPException(status_code=413, detail="Weekly upload exceeds 300 MB.")
-            handle.write(chunk)
+    try:
+        await save_upload_file(upload, path)
+    except InputValidationError as exc:
+        raise upload_error(exc) from exc
 
 
 def _require_extension(upload: UploadFile, field: str, extensions: set[str]) -> None:
@@ -428,6 +424,7 @@ def _run_finalize(
 
 @router.post("/jobs", status_code=202)
 async def start_weekly_job(
+    request: Request,
     bq_csv: UploadFile = File(...),
     previous_master: UploadFile = File(...),
     previous_mobile: UploadFile | None = File(default=None),
@@ -471,10 +468,7 @@ async def start_weekly_job(
         raise HTTPException(status_code=400, detail="report_month cannot be after report_date.")
     if not 1 <= report_week <= 53:
         raise HTTPException(status_code=400, detail="report_week must be between 1 and 53.")
-    try:
-        normalized_id = uuid.UUID(job_id).hex if job_id else uuid.uuid4().hex
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="job_id must be a UUID.") from exc
+    normalized_id = normalize_upload_job_id(request, job_id)
     job_dir = _job_dir(normalized_id)
     with STATE_LOCK:
         try:

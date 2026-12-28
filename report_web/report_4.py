@@ -20,6 +20,7 @@ from pipeline_stage_runner import run_ide_stage
 
 from .common import (
     public_error,
+    upload_error,
     download_url,
     job_input_path,
     normalize_upload_job_id,
@@ -169,7 +170,7 @@ def create_router(
             and not collabs_csv.filename.lower().endswith(".csv")
         ):
             raise HTTPException(status_code=400, detail="collabs_csv must be a .csv file.")
-        job_id = normalize_upload_job_id(job_id)
+        job_id = normalize_upload_job_id(request, job_id)
         job_dir = REPORT_4_JOBS.register(job_id, job_directory)
 
         job_dir.mkdir(parents=True, exist_ok=True)
@@ -206,7 +207,7 @@ def create_router(
                 error=public_error(exc),
             )
             discard_failed_upload(job_dir)
-            raise HTTPException(status_code=400, detail=public_error(exc)) from exc
+            raise upload_error(exc) from exc
 
         output_path = (job_dir / ide_output_filename(resolved_report_date)).resolve()
         REPORT_4_JOBS.update(

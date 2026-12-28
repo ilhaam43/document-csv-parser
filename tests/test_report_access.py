@@ -94,7 +94,7 @@ class ReportAccessTests(unittest.TestCase):
         import app as backend
         from report_web.report_1 import REPORT_1_JOBS
 
-        job = uuid.uuid4().hex
+        job = authenticated_client(app).post("/api/job-reservations").json()["job_id"]
         self.addCleanup(REPORT_1_JOBS.discard, job)
         client = authenticated_client(app)
         with (

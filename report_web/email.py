@@ -25,7 +25,9 @@ from send_report_3_email import report_3_target_complete_range
 from send_report_4_email import REPORT_4_IMAGE_IDS, report_4_ranges
 from screenshot_upload import report_screenshot_targets, replace_inline_image_sources
 
-from .common import save_upload_file
+from daily_input_validation import InputValidationError
+
+from .common import save_upload_file, upload_error
 
 
 logger = logging.getLogger(__name__)
@@ -107,6 +109,8 @@ def create_router(*, app_root: Path, frontend_page: Callable[[str], FileResponse
     ) -> dict[str, object]:
         if not workbook.filename or not workbook.filename.lower().endswith((".xlsx", ".xlsm")):
             raise HTTPException(status_code=400, detail="workbook must be an .xlsx or .xlsm file.")
+        if any(ch in subject + recipient for ch in "\r\n\x00"):
+            raise HTTPException(400, "Invalid email headers.")
         if not recipient.strip():
             raise HTTPException(status_code=400, detail="recipient is required.")
         allowed = {
@@ -131,6 +135,8 @@ def create_router(*, app_root: Path, frontend_page: Callable[[str], FileResponse
             return _prepared_email_result(
                 result, message, content_ids, recipient.strip(), subject.strip()
             )
+        except InputValidationError as exc:
+            raise upload_error(exc) from exc
         except Exception as exc:
             label = "Email report" if report_number == 1 else f"Report {report_number} email"
             logger.exception("%s failed for %s", label, workbook_path)

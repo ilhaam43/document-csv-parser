@@ -1,5 +1,4 @@
 import unittest
-import uuid
 from contextlib import nullcontext
 from html.parser import HTMLParser
 from io import BytesIO
@@ -8,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from tests.web_client import authenticated_client as TestClient, configured
+from tests.web_client import authenticated_client as TestClient, configured, reserve_id, XLSX
 from openpyxl import Workbook
 
 import app as app_module
@@ -119,7 +118,7 @@ class ReportJobPathTests(unittest.TestCase):
              ("collabs.csv", b"quote_num,otc,mrc\nQ1,1,2\n", "text/csv")),
         )
         for profile, raw, collabs in cases:
-            job_id = uuid.uuid4().hex
+            job_id = reserve_id()
             metadata = {
                 "format_profile": profile,
                 "financial_source_policy": "test-policy",
@@ -181,7 +180,7 @@ class ReportJobPathTests(unittest.TestCase):
 
     def test_report_4_legacy_without_collabs_returns_clear_error(self) -> None:
         with TemporaryDirectory() as temp_dir:
-            job_id = uuid.uuid4().hex
+            job_id = reserve_id()
             with patch.object(app_module, "API_WORK_DIR", Path(temp_dir)), \
                  patch.object(report_4.REPORT_4_EXECUTOR, "submit") as submit:
                 response = TestClient(app_module.app).post(
@@ -202,7 +201,7 @@ class ReportJobPathTests(unittest.TestCase):
     def test_report_1_uses_job_local_input_and_output_paths(self) -> None:
         with TemporaryDirectory() as temp_dir:
             api_work_dir = Path(temp_dir).resolve()
-            client_job_id = uuid.uuid4().hex
+            client_job_id = reserve_id()
             client = TestClient(app_module.app)
             with (
                 patch.object(app_module, "API_WORK_DIR", api_work_dir),
@@ -218,7 +217,7 @@ class ReportJobPathTests(unittest.TestCase):
                         ),
                         "yesterday_cleaned_data": (
                             "Daily Tracking 27 August 2026.xlsx",
-                            b"uploaded-reference",
+                            XLSX,
                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         ),
                     },
@@ -243,7 +242,7 @@ class ReportJobPathTests(unittest.TestCase):
 
     def test_report_1_uploads_preserve_refresh_flags_and_download(self) -> None:
         for queued in (True, False):
-            job_id = uuid.uuid4().hex
+            job_id = reserve_id()
             contents = daily_upload()[1]
 
             def run_daily(raw, reference, output, refresh, *args, **kwargs):
@@ -293,10 +292,10 @@ class ReportJobPathTests(unittest.TestCase):
         with TestClient(app_module.app) as client:
             self.assertEqual(client.post("/convert/path", json={}).status_code, 404)
 
-    def test_report_4_honors_client_job_id_for_page_resume(self) -> None:
+    def test_report_4_uses_reserved_job_id_for_page_resume(self) -> None:
         with TemporaryDirectory() as temp_dir:
             api_work_dir = Path(temp_dir).resolve()
-            client_job_id = uuid.uuid4().hex
+            client_job_id = reserve_id()
             client = TestClient(app_module.app)
             with (
                 patch.object(app_module, "API_WORK_DIR", api_work_dir),
@@ -307,12 +306,12 @@ class ReportJobPathTests(unittest.TestCase):
                     files={
                         "raw_ide_workbook": (
                             "IDE DASHBOARD 7 September 2026.xlsx",
-                            b"raw-ide",
+                            XLSX,
                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         ),
                         "previous_ide_workbook": (
                             "Daily Tracking IDE 4 September 2026.xlsx",
-                            b"previous-ide",
+                            XLSX,
                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         ),
                         "collabs_csv": (
@@ -330,7 +329,7 @@ class ReportJobPathTests(unittest.TestCase):
             self.assertEqual(submit.call_args.args[5].name, "Daily Tracking IDE 7 September 2026.xlsx")
             report_4.REPORT_4_JOBS.discard(client_job_id)
 
-    def test_report_2_and_3_honor_client_job_ids_for_page_resume(self) -> None:
+    def test_report_2_and_3_use_reserved_job_ids_for_page_resume(self) -> None:
         cases = (
             (
                 "/convert/report-2/upload/jobs",
@@ -339,13 +338,13 @@ class ReportJobPathTests(unittest.TestCase):
                 {
                     "tracking_workbook": (
                         "Daily Tracking 7 September 2026.xlsx",
-                        b"daily",
+                        XLSX,
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     ),
                     "log_update_status": ("LogUpdateStatusOrderSD.csv", b"quo,status\nQ1,new\n", "text/csv"),
                     "previous_ongoing_workbook": (
                         "Daily Tracking 4 September 2026 On Going.xlsx",
-                        b"ongoing",
+                        XLSX,
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     ),
                 },
@@ -363,7 +362,7 @@ class ReportJobPathTests(unittest.TestCase):
 
         for endpoint, executor, jobs, files in cases:
             with self.subTest(endpoint=endpoint), TemporaryDirectory() as temp_dir:
-                client_job_id = uuid.uuid4().hex
+                client_job_id = reserve_id()
                 client = TestClient(app_module.app)
                 with (
                     patch.object(app_module, "API_WORK_DIR", Path(temp_dir).resolve()),
@@ -379,7 +378,7 @@ class ReportJobPathTests(unittest.TestCase):
     def test_pipeline_uses_isolated_input_roles_and_job_local_outputs(self) -> None:
         with TemporaryDirectory() as temp_dir:
             api_work_dir = Path(temp_dir).resolve()
-            client_job_id = uuid.uuid4().hex
+            client_job_id = reserve_id()
             client = TestClient(app_module.app)
             with (
                 patch.object(app_module, "API_WORK_DIR", api_work_dir),
@@ -417,7 +416,7 @@ class ReportJobPathTests(unittest.TestCase):
 
     def test_report_2_uploads_preserve_pivot_options_and_download_contract(self) -> None:
         for queued in (True, False):
-            job_id = uuid.uuid4().hex
+            job_id = reserve_id()
             contents = ongoing_upload()[1]
 
             def run_ongoing(tracking, log, reference, output, with_pivot, *args, **kwargs):
@@ -466,7 +465,7 @@ class ReportJobPathTests(unittest.TestCase):
                     self.assertNotIn("download_url", status)
 
     def test_report_3_status_and_shared_download_use_the_same_job(self) -> None:
-        job_id = uuid.uuid4().hex
+        job_id = reserve_id()
         with (
             TemporaryDirectory() as temp_dir,
             TestClient(app_module.app) as client,
@@ -508,7 +507,7 @@ class ReportJobPathTests(unittest.TestCase):
         for tracking, reference, message in (
             (daily_upload(), ongoing_upload(), "Missing worksheet(s): ALL ORDER IPHONE"),
             (("broken.xlsx", b"not a workbook", "application/octet-stream"), iphone_upload(),
-             "Daily Tracking Excel (broken.xlsx): Cannot read"),
+             "broken.xlsx: Cannot read"),
             (workbook_upload("Daily Tracking 7 September 2026.xlsx", {"ALL ORDER": ("#Quo",)}),
              iphone_upload(), "missing header(s): Product Category"),
             (("undated.xlsx", *daily_upload()[1:]), iphone_upload(), "filename must include the report date"),
@@ -521,7 +520,7 @@ class ReportJobPathTests(unittest.TestCase):
                     patch.object(report_3.REPORT_3_EXECUTOR, "submit") as submit,
                     patch.object(report_3, "run_iphone_stage") as run,
                 ):
-                    job_id = uuid.uuid4().hex
+                    job_id = reserve_id()
                     with TestClient(app_module.app) as client:
                         response = client.post(
                             "/convert/report-3/upload" + ("/jobs" if queued else ""),
@@ -547,7 +546,7 @@ class ReportJobPathTests(unittest.TestCase):
                 output.write_bytes(name.encode())
                 return StageProcessResult("", "", 1.0)
 
-            job_id = uuid.uuid4().hex
+            job_id = reserve_id()
             with (
                 self.subTest(queued=queued),
                 TemporaryDirectory() as temp_dir,
@@ -605,7 +604,7 @@ class ReportJobPathTests(unittest.TestCase):
             for route in ("/convert/pipeline/upload", "/convert/pipeline/upload/jobs"):
                 for field, extension in expected_extensions.items():
                     with self.subTest(route=route, field=field):
-                        job_id = uuid.uuid4().hex
+                        job_id = reserve_id()
                         files = pipeline_uploads()
                         files[field] = ("wrong.txt", b"data", "text/plain")
                         response = client.post(route, files=files, data={"job_id": job_id})
@@ -628,7 +627,7 @@ class ReportJobPathTests(unittest.TestCase):
             ):
                 files = pipeline_uploads()
                 files["log_update_status"] = ("wrong.csv", b"Quo,Status\nQ1,new\n", "text/csv")
-                job_id = uuid.uuid4().hex
+                job_id = reserve_id()
                 with TestClient(app_module.app) as client:
                     response = client.post("/convert/pipeline/upload" + ("/jobs" if queued else ""),
                                            files=files, data={"job_id": job_id})

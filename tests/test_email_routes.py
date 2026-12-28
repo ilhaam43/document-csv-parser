@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from fastapi import FastAPI
-from tests.web_client import authenticated_client as TestClient, configured
+from tests.web_client import authenticated_client as TestClient, configured, XLSX
 
 import app
 from report_web import email
@@ -39,7 +39,7 @@ class EmailRoutesTests(unittest.TestCase):
             return [("A1:B2", content_id) for content_id in ids_by_report[number]]
 
         def capture(workbook, image_path, worksheet, cell_range, **kwargs):
-            self.assertEqual(workbook.read_bytes(), b"workbook")
+            self.assertEqual(workbook.read_bytes(), XLSX)
             self.assertEqual(worksheet, "PIVOT")
             self.assertEqual(cell_range, "A1:B2")
             is_legend = image_path.suffix == ".png"
@@ -85,7 +85,7 @@ class EmailRoutesTests(unittest.TestCase):
                             response = client.post(
                                 route,
                                 data=payload,
-                                files={"workbook": ("reference.xlsx", b"workbook")},
+                                files={"workbook": ("reference.xlsx", XLSX)},
                             )
                             self.assertEqual(response.status_code, 200, response.text)
                             result = response.json()

@@ -1,9 +1,16 @@
 # Current Handoff
 
-**Security checkpoint:** Follow-up implemented locally: request limits and
-sanitized job/API errors. Restart after draining jobs to pick up changes.
-API authentication and HTTP path converter removal
-implemented locally, not deployed. See [PROGRESS](PROGRESS.md) for test limits.
+**Security follow-up for dev:** shared web preflight, Excel settings and
+browser reservations passed local checks (see PROGRESS). Preserve independent
+W51 edits in shared files. Review release contents before packaging; no live
+probes, server changes or VA closure. Follow P0 items in TODO.
+
+**DevOps handoff:** Security patch `77dd646` pushed to dev. Indonesian
+[operator runbook](../devops-secm-id.md) prepared; production deployment and
+security retest still pending.
+
+**Security checkpoint:** See [PROGRESS](PROGRESS.md) for test limits.
+Drain active jobs before restarting the service.
 Before restarting, provision accounts and verify the [HTTPS proxy and
 email settings](../windows-server-public-deployment.md#report-access).
 Scope: security patch for dev only. Pending Weekly work is separate.

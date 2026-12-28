@@ -67,6 +67,7 @@ def excel_range_to_png(
     pythoncom.CoInitialize()
     try:
         excel = win32com.client.DispatchEx("Excel.Application")
+        excel.AutomationSecurity = 3  # msoAutomationSecurityForceDisable
         # Excel's CopyPicture requires an interactive desktop window. Run this
         # workflow under a signed-in Windows user on the server.
         excel.Visible = True

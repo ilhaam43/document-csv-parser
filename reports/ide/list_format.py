@@ -797,6 +797,7 @@ def _write_native(
     pivot_bands = ()
     try:
         excel = win32com.client.DispatchEx("Excel.Application")
+        excel.AutomationSecurity = 3  # msoAutomationSecurityForceDisable
         excel.Visible = excel.DisplayAlerts = excel.ScreenUpdating = excel.EnableEvents = False
         anchor = excel.Workbooks.Add()
         excel.Calculation = -4135

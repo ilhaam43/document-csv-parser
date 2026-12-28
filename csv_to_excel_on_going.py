@@ -2169,11 +2169,12 @@ def update_on_progress_sheet_pivots_via_com(
     try:
         if xl is None:
             xl = win32com.client.DispatchEx("Excel.Application")
+            xl.AutomationSecurity = 3  # msoAutomationSecurityForceDisable
             xl.Visible = False
             xl.DisplayAlerts = False
 
         if wb is None:
-            wb = xl.Workbooks.Open(str(output_path.resolve()))
+            wb = xl.Workbooks.Open(str(output_path.resolve()), UpdateLinks=0)
         data_sheet = None
         progress_sheet = None
         for sheet in wb.Sheets:
@@ -2540,11 +2541,12 @@ def clone_and_refresh_reporting_sheets_from_source_via_com(output_path: Path, so
     source_wb = None
     try:
         xl = win32com.client.DispatchEx("Excel.Application")
+        xl.AutomationSecurity = 3  # msoAutomationSecurityForceDisable
         xl.Visible = False
         xl.DisplayAlerts = False
 
-        target_wb = xl.Workbooks.Open(str(output_path.resolve()))
-        source_wb = xl.Workbooks.Open(str(source_workbook_path.resolve()))
+        target_wb = xl.Workbooks.Open(str(output_path.resolve()), UpdateLinks=0)
+        source_wb = xl.Workbooks.Open(str(source_workbook_path.resolve()), UpdateLinks=0)
 
         data_sheet = None
         for sheet in target_wb.Sheets:
@@ -2679,11 +2681,12 @@ def refresh_internal_pivot_sheet_via_com(
     try:
         if xl is None:
             xl = win32com.client.DispatchEx("Excel.Application")
+            xl.AutomationSecurity = 3  # msoAutomationSecurityForceDisable
             xl.Visible = False
             xl.DisplayAlerts = False
 
         if wb is None:
-            wb = xl.Workbooks.Open(str(output_path.resolve()))
+            wb = xl.Workbooks.Open(str(output_path.resolve()), UpdateLinks=0)
         sheet_names = {str(sheet.Name) for sheet in wb.Sheets}
         if PIVOT_SHEET_NAME not in sheet_names or SHEET_NAME not in sheet_names:
             if save_workbook:
@@ -2913,6 +2916,7 @@ def apply_logic_to_workbook_com(
     try:
         total_start = time.perf_counter()
         xl = win32com.client.DispatchEx("Excel.Application")
+        xl.AutomationSecurity = 3  # msoAutomationSecurityForceDisable
         xl.Visible = False
         xl.DisplayAlerts = False
         try:
@@ -2929,13 +2933,13 @@ def apply_logic_to_workbook_com(
             pass
 
         phase_start = time.perf_counter()
-        wb = xl.Workbooks.Open(str(output_path.resolve()))
+        wb = xl.Workbooks.Open(str(output_path.resolve()), UpdateLinks=0)
         profile_log("open target workbook", phase_start)
         presentation_sheet = next((sheet for sheet in wb.Worksheets if sheet.Name == PIVOT_SHEET_NAME), None)
         pivot_alignment_models = capture_pivot_alignments(presentation_sheet) if presentation_sheet is not None else {}
         if (clone_pivot_template or template_workbook_path is not None) and base_workbook_path.resolve() != tracking_workbook_path.resolve():
             phase_start = time.perf_counter()
-            source_wb = xl.Workbooks.Open(str(tracking_workbook_path.resolve()))
+            source_wb = xl.Workbooks.Open(str(tracking_workbook_path.resolve()), UpdateLinks=0)
             profile_log("open source workbook", phase_start)
             source_ws = source_wb.Worksheets(SHEET_NAME)
             target_ws = wb.Worksheets(SHEET_NAME)

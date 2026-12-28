@@ -17,6 +17,7 @@ from pipeline_stage_runner import StageProcessResult, run_iphone_stage
 
 from .common import (
     public_error,
+    upload_error,
     download_url,
     job_input_path,
     normalize_upload_job_id,
@@ -138,7 +139,7 @@ def create_router(
                 status_code=400, detail="previous_iphone_workbook must be a .xlsx file."
             )
 
-        job_id = normalize_upload_job_id(job_id)
+        job_id = normalize_upload_job_id(request, job_id)
         job_dir = REPORT_3_JOBS.register(job_id, job_directory)
 
         job_dir.mkdir(parents=True, exist_ok=True)
@@ -164,7 +165,7 @@ def create_router(
                 completed_at=now_seconds(),
                 error=public_error(exc),
             )
-            raise HTTPException(status_code=400, detail=public_error(exc)) from exc
+            raise upload_error(exc) from exc
 
         REPORT_3_JOBS.update(
             job_id,
@@ -240,7 +241,7 @@ def create_router(
             finish_daily_job(job_dir.name, "failed")
             if not isinstance(exc, InputValidationError):
                 logger.exception("Report 3 upload conversion failed for job %s", job_dir.name)
-            raise HTTPException(status_code=400, detail=public_error(exc)) from exc
+            raise upload_error(exc) from exc
 
         finish_daily_job(job_dir.name, "succeeded")
         return {

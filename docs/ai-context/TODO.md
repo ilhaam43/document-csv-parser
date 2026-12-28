@@ -5,6 +5,7 @@ Move completed items to [PROGRESS](PROGRESS.md); keep blockers explicit.
 
 | Priority | Status | Work / Completion Criteria |
 | --- | --- | --- |
+| P0 | Pending rollout | Deploy the upload and reservation follow-up separately from W51. Confirm matching static assets, Office policy, isolated account and email gateway controls. Baseline 77dd646 alone lacks this follow-up. |
 | P0 | Pending operator rollout | Provision individual API credentials and approved recipients; verify TLS proxy, client IP forwarding, rate limits, alerting, firewall, segmentation and Windows service identity. Run deployment checks, browser upload/generate/download UAT and authorized VA retest before closure. |
 | P1 | Blocked on source access and confirmation | Daily BigQuery: confirm a query project and approved read identity. Validate the DataOrder column mapping, data types, IDs and report-driving values against the same BEDUL snapshot. Dec 7 is a comparison candidate, not a confirmed partition rule. Confirm cutoff/timezone and readiness with the data owner. |
 | P1 | Blocked on upstream source | Identify a status history source for LogUpdateStatusOrderSD with the expected quote and status start-date semantics. A snapshot status or `load_dt` is not a substitute. Validate against the corresponding BEDUL export. |

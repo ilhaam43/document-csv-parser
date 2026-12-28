@@ -149,13 +149,13 @@ fetch("/health")
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const jobId = jobMonitor.createJobId();
-  const started = jobMonitor.startSubmission({
-    statusUrl: `/jobs/report-2/${jobId}`,
-  });
-
+  button.disabled = true;
   try {
     const body = new FormData(form);
+    const { job_id: jobId } = await fetchJson("/api/job-reservations", { method: "POST" });
+    const started = jobMonitor.startSubmission({
+      statusUrl: `/jobs/report-2/${jobId}`,
+    });
     body.set("job_id", jobId);
 
     const queued = await fetchJson("/convert/report-2/upload/jobs", {

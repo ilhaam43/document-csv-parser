@@ -885,6 +885,7 @@ def write_weekly_workbook(
     try:
         with excel_process_lock(EXCEL_LOCK_TIMEOUT_SECONDS):
             excel = win32com.client.DispatchEx("Excel.Application")
+            excel.AutomationSecurity = 3  # msoAutomationSecurityForceDisable
             excel.Visible = False
             excel.DisplayAlerts = False
             excel.ScreenUpdating = False

@@ -368,16 +368,18 @@ prepareForm.addEventListener("submit", async (event) => {
   const data = new FormData(prepareForm);
   setFormDisabled(prepareForm, true);
   setStatus("Uploading weekly source files...");
-  const jobId = window.crypto.randomUUID();
-  data.set("job_id", jobId);
-  rememberJob(jobId);
-  syncProcessingTime({ status: "uploading", elapsed_seconds: 0 });
+  let jobId;
   try {
+    const reservation = await requestJson("/api/job-reservations", { method: "POST" });
+    jobId = reservation.job_id;
+    data.set("job_id", jobId);
+    rememberJob(jobId);
+    syncProcessingTime({ status: "uploading", elapsed_seconds: 0 });
     await requestJson("/api/weekly/jobs", { method: "POST", body: data });
     await pollJob();
   } catch (error) {
     setStatus(error.message, "bad");
-    if ([400, 413, 422].includes(error.status)) {
+    if (!jobId || [400, 401, 403, 409, 411, 413, 422, 429].includes(error.status)) {
       forgetJob();
       setFormDisabled(prepareForm, false);
       syncOutputSelection();

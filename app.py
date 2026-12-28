@@ -9,7 +9,7 @@ import threading
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -18,7 +18,7 @@ from report_web import email, pipeline, report_1, report_2, report_3, report_4, 
 from report_web.auth import ReportAccess
 from report_web.common import PROCESSING_ERROR
 from report_web.common import now_seconds as _now_seconds
-from report_web.jobs import DAILY_JOB_STORES
+from report_web.jobs import DAILY_JOB_STORES, JobReservations
 from report_web.limits import RequestLimits
 from weekly import api as weekly_api
 from weekly.api import router as weekly_router
@@ -90,10 +90,16 @@ app = FastAPI(
     redoc_url=None,
 )
 app.state.report_limits = RequestLimits()
+app.state.reservations = JobReservations()
 app.add_middleware(ReportAccess)
 app.mount("/static", StaticFiles(directory=APP_ROOT / "static"), name="static")
 app.mount("/screenshots", StaticFiles(directory=SCREENSHOT_DIR), name="screenshots")
 app.include_router(weekly_router)
+
+
+@app.post("/api/job-reservations", status_code=201)
+def reserve_job(request: Request):
+    return {"job_id": request.app.state.reservations.issue(request.state.operator)}
 
 
 @contextlib.contextmanager

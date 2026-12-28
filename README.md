@@ -6,6 +6,8 @@ standalone commands.
 
 ## Start Locally
 
+For Windows service upgrades see [Runbook DevOps SECM (Bahasa Indonesia)](docs/devops-secm-id.md).
+
 Use Python 3.12 and, for native workbook refresh, Windows with Microsoft Excel.
 Provision [report access](docs/windows-server-public-deployment.md#report-access)
 first (required even for local uploads). Then run from the repository root:

@@ -1,5 +1,7 @@
 # Windows Server Public Deployment
 
+Panduan operasional Indonesia: [setup multi-user, redeploy dan UAT](devops-secm-id.md).
+
 Publish only through an approved HTTPS proxy on this host. Do not expose Uvicorn.
 
 ## Report Access
@@ -234,6 +236,24 @@ Only trust the local proxy. Do not enable Basic over plaintext HTTP.
 
 ### Request limits and incident checks
 
+Deploy backend (including report_web/uploads.py), templates and static files
+as one release. Reload old tabs. Clients can omit job_id for a new upload
+or POST /api/job-reservations and submit the returned ID once under the same
+account within 30 minutes. A restart clears reservations. On 409 check job
+status before resubmitting. This does not isolate downloads between operators.
+
+Forward Content-Length for uploads, not chunked bodies. Enforce at most
+512 MiB per request including multipart overhead at the proxy. App limits:
+300 MiB per file, 1 GiB expanded and 10,000 entries per Office package.
+Use plain CSV without NUL bytes and macro-free Excel/PowerPoint files.
+Macro-enabled packages, ActiveX, DTD and detected DDE links are rejected.
+Test representative large Weekly submissions through the proxy before rollout.
+
+Preflight is not a sandbox or antivirus. Verify isolated low-privilege service
+identity (not LocalSystem), network segmentation, Office macro/DDE policies,
+malware scanning and relay restrictions with DevOps. Verify the proxy hides
+server version headers. Retest Office automation under the actual service account.
+
 The single worker keeps rolling 60-second windows in memory. Per source IP:
 120 anonymous challenges and 10 failed credentials. The latter temporarily
 blocks even valid logins from that IP. **Verify IIS overwrites X-Forwarded-For
@@ -244,8 +264,8 @@ check job status before retrying a submission. Counters reset on restart.
 Apply complementary shared limits at the proxy, particularly before buffering
 large uploads. Do not add workers to scale the local counters.
 
-Collect INFO logs for report_web.auth (preparation attempts, not SMTP delivery)
-and WARN for report_web.limits. Restrict access to application logs and
+Collect INFO logs for uvicorn.error.report_web.auth (preparation attempts, not SMTP delivery)
+and WARN for uvicorn.error.report_web.limits. Restrict access to application logs and
 configure alerting for repeated limits and unusual delivery at the gateway.
 Check generic responses and server logs separately. Do not submit raw logs,
 screen captures, usernames or credentials as public retest evidence.

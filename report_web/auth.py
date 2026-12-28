@@ -15,9 +15,10 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .limits import RequestLimits
+from .uploads import MAX_REQUEST_BYTES
 
 _basic = HTTPBasic(realm="SECM")
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("uvicorn.error.report_web.auth")
 _local = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]+)?", re.I)
 
 
@@ -84,6 +85,15 @@ async def _check(request: Request, limits: RequestLimits) -> None:
         raise HTTPException(403, "Same-origin request required.")
     group = "read" if request.method in {"GET", "HEAD"} else "write"
     limits.check(group, credentials.username)
+    request.state.operator = credentials.username
+    if group == "write" and request.scope["path"] != "/api/job-reservations":
+        lengths = request.headers.getlist("content-length")
+        if not lengths or "transfer-encoding" in request.headers:
+            raise HTTPException(411, "Content-Length required.")
+        if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,18}", lengths[0]):
+            raise HTTPException(400, "Invalid Content-Length.")
+        if int(lengths[0]) > MAX_REQUEST_BYTES:
+            raise HTTPException(413, "Request exceeds 512 MiB.")
     if group == "write" and request.scope["path"].startswith("/email-report"):
         limits.check("email", credentials.username)
         request.state.email_operator = credentials.username

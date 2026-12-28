@@ -1304,6 +1304,7 @@ def generate_iphone_tracking(input_workbook: Path, reference_workbook: Path, out
     try:
         total_start = time.perf_counter()
         xl = win32com.client.DispatchEx("Excel.Application")
+        xl.AutomationSecurity = 3  # msoAutomationSecurityForceDisable
         xl.Visible = False
         xl.DisplayAlerts = False
         try:

@@ -61,18 +61,6 @@
       }
     }
 
-    function createJobId() {
-      if (window.crypto && typeof window.crypto.randomUUID === "function") {
-        return window.crypto.randomUUID().replaceAll("-", "");
-      }
-
-      const bytes = new Uint8Array(16);
-      window.crypto.getRandomValues(bytes);
-      bytes[6] = (bytes[6] & 0x0f) | 0x40;
-      bytes[8] = (bytes[8] & 0x3f) | 0x80;
-      return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
-    }
-
     function stopProgress() {
       if (progressTimer !== null) {
         window.clearInterval(progressTimer);
@@ -166,7 +154,6 @@
     }
 
     return {
-      createJobId,
       fail,
       startSubmission,
       trackQueuedJob,

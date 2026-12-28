@@ -8,7 +8,7 @@ from threading import Lock
 
 from fastapi import HTTPException
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("uvicorn.error.report_web.limits")
 
 
 class RequestLimits:
