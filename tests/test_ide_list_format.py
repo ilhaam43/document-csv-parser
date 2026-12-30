@@ -5,14 +5,46 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pandas as pd
+
 from generate_ide_tracking import InputFiles, determine_report_date, generate_ide_tracking, target_header
 from reports.ide.list_format import (
     REQUIRED, ColumnPresentation, apply_column_alignment, build_rows, column_presentations,
     generate, is_list_export, normalize_status, presentation_key, read_column_presentations,
     read_records, target_bucket, fit_unwrapped_text_columns,
-    percentage_helper_formula, _restore_percentages,
+    percentage_helper_formula, _restore_percentages, _validate_pivot_totals,
 )
 from reports.ide.pivot_spacing import VerticalPivotOverlap
+
+
+class IdeListPivotValidationTests(unittest.TestCase):
+    def test_cei_average_uses_filtered_numeric_values_and_rejects_wrong_average(self):
+        cell = SimpleNamespace(
+            Value2=0.5, PivotCell=SimpleNamespace(ColumnItems=SimpleNamespace(Count=0))
+        )
+
+        class Rows:
+            Count = 1
+
+            def __call__(self, _):
+                return SimpleNamespace(Cells=[cell])
+
+        pivot = SimpleNamespace(
+            Name="Renamed pivot", RowGrand=True,
+            DataBodyRange=SimpleNamespace(Rows=Rows()),
+            DataFields=[SimpleNamespace(SourceName="CEI", Function=-4106, Calculation=-4143)],
+        )
+        sheet = SimpleNamespace(PivotTables=lambda: [pivot])
+        frame = pd.DataFrame({
+            "Phase": ["Included"] * 4 + ["Excluded"],
+            "CEI": [0.0, 1.0, None, "99", 0.9],
+        })
+        with patch("reports.ide.list_format._capture_filters",
+                   return_value={pivot.Name: {"Phase": {"Included"}}}):
+            _validate_pivot_totals(sheet, frame)
+            cell.Value2 = 4
+            with self.assertRaisesRegex(RuntimeError, "Average of CEI"):
+                _validate_pivot_totals(sheet, frame)
 
 
 class IdeListPercentageTests(unittest.TestCase):

@@ -669,6 +669,40 @@ def _restore_percentages(sheet, scratch, blocks) -> None:
             target.NumberFormat = "0.00%"
 
 
+def _validate_cei_average(pivot_name: str, totals, selected: list[dict]) -> None:
+    for cell in totals.Cells:
+        items = cell.PivotCell.ColumnItems
+        group = [
+            (str(items(i).Parent.SourceName), str(items(i).Name))
+            for i in range(1, int(items.Count) + 1)
+        ]
+        # Excel averages numbers only; blanks and text do not enter the denominator.
+        numbers = [
+            value
+            for row in selected
+            if all(
+                ("(blank)" if blank(row.get(name)) or row.get(name) == "" else str(row[name]))
+                == label
+                for name, label in group
+            )
+            and isinstance(value := row.get("CEI"), (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+        ]
+        actual = cell.Value2
+        if not numbers and actual in (None, -2146826281):  # Empty or Excel #DIV/0!
+            continue
+        expected = math.fsum(numbers) / len(numbers) if numbers else None
+        if (
+            expected is None
+            or not isinstance(actual, (int, float))
+            or not math.isclose(actual, expected, rel_tol=1e-12, abs_tol=1e-10)
+        ):
+            raise RuntimeError(
+                f"Pivot {pivot_name} Average of CEI {actual!r} differs from source {expected!r}."
+            )
+
+
 def _validate_pivot_totals(sheet, frame: pd.DataFrame) -> None:
     """Reconcile native pivot totals independently against their current filters."""
     records = frame.to_dict("records")
@@ -695,7 +729,14 @@ def _validate_pivot_totals(sheet, frame: pd.DataFrame) -> None:
         totals = body.Rows(int(body.Rows.Count))
         values = [cell.Value2 for cell in totals.Cells]
         measures = list(pivot.DataFields)
-        if len(measures) == 2:
+        if (
+            len(measures) == 1
+            and str(measures[0].SourceName).casefold() == "cei"
+            and int(measures[0].Function) == -4106  # xlAverage
+            and int(measures[0].Calculation) == -4143  # xlNoAdditionalCalculation
+        ):
+            _validate_cei_average(str(pivot.Name), totals, selected)
+        elif len(measures) == 2:
             revenue = [row.get("Revenue") for row in selected if not blank(row.get("Revenue"))]
             expected = [sum(revenue) if revenue else None, len(selected) or None]
             equal = all(

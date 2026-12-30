@@ -280,3 +280,8 @@ has been confirmed. A requested filter with no available category fails clearly
 instead of silently showing all data. Identical pivot values are not a claim
 of byte-identical files or identical formula text (aging is intentionally fixed
 to the report date).
+
+The 28 December reference includes a native `Average of CEI` pivot. The
+generator preserves its measure and validates the numerical average against
+eligible source rows rather than their count. Blank or text CEI values do not
+contribute to the average. Other pivot-total checks are unchanged.
