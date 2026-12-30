@@ -3,10 +3,32 @@ from collections import Counter
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from reports.ide.pivot_presentation import PivotAccent, _accent_cells
+
 from reports.ide.pivot_presentation import CellPresentation, PivotPresentation, _row_identity, display_style, header_style, row_role, select_cell_style, style_ranges, validate_centered_header, pivot_row_identity, read_presentation_grid
 
 
 class PivotPresentationSnapshotTests(unittest.TestCase):
+    def test_cei_total_accent_follows_resized_pivot(self):
+        pivot = SimpleNamespace(TableRange2=SimpleNamespace(
+            Row=10, Column=3, Columns=SimpleNamespace(Count=2)
+        ))
+        reference = {(r, c): key for key, r, c in _accent_cells(pivot, 13, 15)}
+        refreshed = {(r, c): key for key, r, c in _accent_cells(pivot, 13, 19)}
+        self.assertEqual(reference[15, 4], refreshed[19, 4])
+        self.assertNotEqual(reference[15, 4], refreshed[15, 4])
+        self.assertNotEqual(reference[15, 4], refreshed[19, 3])
+
+    def test_cei_restores_reference_font_and_border_color(self):
+        edges = {i: SimpleNamespace(LineStyle=1, Weight=2, Color=123) for i in range(7, 11)}
+        cell = SimpleNamespace(Font=SimpleNamespace(Bold=True, Color=255),
+                               Interior=SimpleNamespace(Pattern=-4142), Borders=edges.get)
+        cell.DisplayFormat = cell
+        reference = PivotAccent.capture(cell)
+        cell.Font.Color, cell.Font.Bold, edges[7].Color = 0, False, 999
+        reference.apply(cell)
+        self.assertEqual(PivotAccent.capture(cell), reference)
+
     def setUp(self):
         self.style = CellPresentation("Indosat Regular", 12, "0", ("center", "center", True, False, 0, 0))
         self.model = PivotPresentation(row_fields=("department", "pm", "apm"))

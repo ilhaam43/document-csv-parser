@@ -25,6 +25,7 @@ class CellPresentation:
 
 @dataclass
 class PivotPresentation:
+    accents: dict = field(default_factory=dict)
     headers: dict = field(default_factory=dict)
     populated_headers: set = field(default_factory=set)
     header_rows: dict = field(default_factory=dict)
@@ -199,6 +200,74 @@ def _row_identity(
     raise RuntimeError(f"Cannot identify presentation row {row} in pivot {pivot.Name}.") from error
 
 
+@dataclass(frozen=True)
+class PivotAccent:
+    bold: bool
+    color: int
+    fill: int | None
+    borders: tuple
+
+    @classmethod
+    def capture(cls, cell):
+        display = cell.DisplayFormat
+        edges = []
+        for index in range(7, 11):  # Excel left, top, bottom, right
+            edge = display.Borders(index)
+            line = int(edge.LineStyle)
+            edges.append(None if line == -4142 else (line, int(edge.Weight), int(edge.Color)))
+        return cls(
+            bool(display.Font.Bold),
+            int(display.Font.Color),
+            int(display.Interior.Color) if display.Interior.Pattern == 1 else None,
+            tuple(edges),
+        )
+
+    def apply(self, cell):
+        current = self.capture(cell)
+        if current.bold != self.bold:
+            cell.Font.Bold = self.bold
+        if current.color != self.color:
+            cell.Font.Color = self.color
+        if current.fill != self.fill:
+            if self.fill is None:
+                cell.Interior.Pattern = -4142
+            else:
+                cell.Interior.Color = self.fill
+        for index, edge in enumerate(self.borders, 7):
+            if edge == current.borders[index - 7]:
+                continue
+            border = cell.Borders(index)
+            if edge is None:
+                border.LineStyle = -4142
+            else:
+                border.LineStyle, border.Weight, border.Color = edge
+
+
+def _restore_header_edges(sheet, edges):
+    # Excel can discard shared edges written cell by cell when saving a
+    # PivotTable. Apply uniform header borders across the entire row last.
+    for (row, column, is_heading), styles in edges.items():
+        if len(styles) < 2:
+            continue
+        region = sheet.Range(sheet.Cells(row, column), sheet.Cells(row, column + len(styles) - 1))
+        bottom = {style.borders[2] for style in styles}
+        inside = {style.borders[3] for style in styles[:-1]} if is_heading else set()
+        for index, candidates in ((9, bottom), (11, inside)):
+            if len(candidates) == 1 and None not in candidates:
+                border = region.Borders(index)
+                border.LineStyle, border.Weight, border.Color = next(iter(candidates))
+
+
+def _accent_cells(pivot, start, end):
+    # The first row shares its top border with the heading. Keep the total
+    # independent of the number of divisions returned on a given day.
+    region = pivot.TableRange2
+    for row in range(int(region.Row), end + 1):
+        role = "total" if row == end else min(row - start, 1)
+        for offset in range(int(region.Columns.Count)):
+            yield (role, offset), row, int(region.Column) + offset
+
+
 def capture_presentation(sheet, grid: dict, rows: dict) -> SheetPresentation:
     models = {}
     peers, peer_heights = defaultdict(Counter), defaultdict(Counter)
@@ -209,6 +278,15 @@ def capture_presentation(sheet, grid: dict, rows: dict) -> SheetPresentation:
         fields = tuple(str(f.SourceName).casefold() for f in pivot.RowFields)
         kind = "summary" if len(list(pivot.DataFields)) > 1 else "phase"
         model = PivotPresentation(row_fields=fields)
+        measures = list(pivot.DataFields)
+        if (
+            len(measures) == 1
+            and str(measures[0].SourceName).casefold() == "cei"
+            and int(measures[0].Function) == -4106
+        ):
+            for key, r, c in _accent_cells(pivot, start, end):
+                if key not in model.accents:
+                    model.accents[key] = PivotAccent.capture(cell_at(r, c))
         field_names = {}
         for r in range(int(outer.Row), start):
             model.header_rows[r - int(outer.Row)] = rows.get(r, (19.5, False))
@@ -356,11 +434,19 @@ def restore_presentation(sheet, snapshot: SheetPresentation) -> None:
     row_heights = {row: height for row, (height, _) in snapshot.rows.items()}
     hidden = {row: flag for row, (_, flag) in snapshot.rows.items()}
     assignments = defaultdict(list)
+    accents = []
+    header_edges = defaultdict(list)
     cell_at = sheet.Cells
     for pivot in sheet.PivotTables():
         model = snapshot.pivots[str(pivot.Name)]
         outer, region = pivot.TableRange2, pivot.TableRange1
         start, end, data_column, keys = _body_layout(pivot)
+        if model.accents:
+            for key, r, c in _accent_cells(pivot, start, end):
+                if key in model.accents:
+                    accents.append((model.accents[key], r, c))
+                    if r < start and r != int(region.Row) - 1:
+                        header_edges[r, c - key[1], r >= int(region.Row)].append(model.accents[key])
         kind = "summary" if len(list(pivot.DataFields)) > 1 else "phase"
         field_names = {}
         for measure in pivot.DataFields:
@@ -431,6 +517,9 @@ def restore_presentation(sheet, snapshot: SheetPresentation) -> None:
     for style, cells in assignments.items():
         for address in style_ranges(cells):
             _apply(sheet.Range(address), style)
+    for accent, r, c in accents:
+        accent.apply(cell_at(r, c))
+    _restore_header_edges(sheet, header_edges)
     # Batch equal adjacent geometry instead of setting every worksheet row.
     first = previous = None
     state = None
